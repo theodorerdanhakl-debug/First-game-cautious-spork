@@ -29,6 +29,7 @@ const network = new MockNetwork({
 });
 const input = createInput(canvas);
 const renderer = createRenderer(canvas);
+renderer.setQuality(save.settings.quality);
 const arena = getArena("candy-yard");
 renderer.loadArena(arena);
 
@@ -38,6 +39,8 @@ let finished = false;
 let lastConfig = null;
 let networked = false;
 let netSend = 0;
+let pendingLookX = 0;
+let pendingLookY = 0;
 let lastTime = performance.now();
 
 const ui = createUI({
@@ -50,6 +53,7 @@ const ui = createUI({
   onSettings() {
     audio.setVolume(save.settings.sfx);
     renderer.setShake(save.settings.shake);
+    renderer.setQuality(save.settings.quality);
     network.setLocalPlayer({ id: save.profileId, name: save.settings.nickname });
   },
   onPlayBots(setup) {
@@ -133,11 +137,12 @@ function frame(now) {
     const raw = input.consume();
     const sens = 0.00175 * save.settings.sensitivity;
     const invert = save.settings.invertY ? -1 : 1;
+    const look = smoothLook(raw.lookX * sens, -raw.lookY * sens * invert, dt);
     match.update(dt, {
       moveX: raw.moveX,
       moveZ: raw.moveZ,
-      lookX: raw.lookX * sens,
-      lookY: -raw.lookY * sens * invert,
+      lookX: look.x,
+      lookY: look.y,
       shootEdge: raw.shootEdge,
       shootHeld: raw.shootHeld,
       dashEdge: raw.dashEdge,
@@ -156,6 +161,8 @@ function frame(now) {
     }
   } else if (match) {
     input.consume();
+    pendingLookX = 0;
+    pendingLookY = 0;
     renderer.syncMatch(match.state, 0, save.settings);
   } else {
     renderer.renderMenu(dt);
@@ -163,6 +170,17 @@ function frame(now) {
 
   renderer.render();
   requestAnimationFrame(frame);
+}
+
+function smoothLook(x, y, dt) {
+  pendingLookX += x;
+  pendingLookY += y;
+  const blend = 1 - Math.exp(-22 * dt);
+  const appliedX = pendingLookX * blend;
+  const appliedY = pendingLookY * blend;
+  pendingLookX -= appliedX;
+  pendingLookY -= appliedY;
+  return { x: appliedX, y: appliedY };
 }
 
 function present(state) {
@@ -186,6 +204,7 @@ function present(state) {
     if (event.type === "fire") {
       const scale = event.local ? 1 : hearScale(event, local);
       audio.weapon(event.weaponId, scale);
+      if (event.local) ui.punchCross("firing");
     } else if (event.type === "hit") {
       const mine = event.attackerId === local?.id;
       const hurt = event.targetId === local?.id;
@@ -193,7 +212,10 @@ function present(state) {
         renderer.addTrauma(event.headshot ? 0.34 : 0.18);
         ui.flashHit(event.headshot ? "head" : hurt ? "hurt" : "hit");
       }
-      if (mine) audio.play(event.headshot ? "headshot" : "hit");
+      if (mine) {
+        audio.play(event.headshot ? "headshot" : "hit");
+        ui.punchCross("hit");
+      }
       if (hurt) audio.play("hurt");
       if (save.settings.damageNumbers && (mine || hurt)) {
         const point = renderer.project(event.x, event.y, event.z);
@@ -201,10 +223,16 @@ function present(state) {
       }
     } else if (event.type === "kill") {
       ui.pushKill(event);
+      if (event.streak >= 2) ui.showStreak(event.streak, event.localKill);
       if (event.killerId === local?.id) {
-        audio.play("kill");
+        audio.play(event.streak >= 2 ? "streak" : "kill");
         renderer.addTrauma(0.5);
+        ui.punchCross("kill");
+        ui.flashHit("kill");
       }
+      if (event.victimId === local?.id) audio.play("down");
+    } else if (event.type === "respawn") {
+      if (event.local) audio.play("reloaded");
     } else if (event.type === "explode") {
       audio.play("explode", event.ownerId === local?.id ? 1 : 0.45);
       if (local && Math.hypot(event.x - local.x, event.z - local.z) < 8) renderer.addTrauma(0.22);
@@ -238,6 +266,9 @@ function startMatch(roster, difficulty, isNet) {
     difficulty,
     networked: isNet,
   };
+  pendingLookX = 0;
+  pendingLookY = 0;
+  renderer.clearActors();
   match = createMatch({
     roster,
     difficulty,

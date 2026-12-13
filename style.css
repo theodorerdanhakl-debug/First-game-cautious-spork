@@ -335,6 +335,10 @@ button { cursor: pointer; }
 
 .stack { display: flex; flex-direction: column; gap: 10px; }
 .settings-form { display: flex; flex-direction: column; gap: 12px; }
+.choice { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.choice .on { background: var(--yellow); }
+.check { justify-content: flex-start; }
+.check input { width: 22px; height: 22px; accent-color: var(--pink); }
 
 .gacha-stage {
   background: radial-gradient(circle at 50% 30%, #fff, var(--yellow) 42%, var(--orange));
@@ -483,54 +487,80 @@ button { cursor: pointer; }
 .timer { font-family: "Lilita One", sans-serif; font-size: 28px; line-height: 1; }
 .scoreboard, .killfeed { position: absolute; right: 16px; width: min(220px, 42vw); padding: 8px; }
 .scoreboard { top: 78px; z-index: 3; max-height: 46vh; }
-.killfeed { top: 230px; }
+.killfeed { top: 108px; left: 16px; right: auto; z-index: 4; width: min(260px, 46vw); }
 .scoreboard li, .killfeed li, .results-board li {
   display: flex;
   justify-content: space-between;
   gap: 8px;
   padding: 2px 4px;
 }
+.killfeed li { display: block; font-size: 14px; line-height: 1.25; }
+.killfeed li.mine { background: var(--yellow); border-radius: 8px; }
+.killfeed em { font-style: normal; font-family: "Lilita One", sans-serif; color: #c45b00; }
 .scoreboard li.me, .results-board li.me { background: var(--yellow); border-radius: 8px; }
 .crosshair {
   position: absolute;
   left: 50%;
   top: 48%;
-  width: var(--spread, 22px);
-  height: var(--spread, 22px);
+  width: var(--spread, 26px);
+  height: var(--spread, 26px);
   transform: translate(-50%, -50%);
+  pointer-events: none;
 }
 .crosshair span, .crosshair::before, .crosshair::after {
   content: "";
   position: absolute;
   background: var(--ink);
   border: 2px solid #fff6e4;
+  border-radius: 99px;
 }
-.crosshair span { left: 50%; top: 50%; width: 6px; height: 6px; border-radius: 50%; transform: translate(-50%, -50%); background: var(--yellow); }
-.crosshair::before { width: 100%; height: 3px; left: 0; top: 50%; transform: translateY(-50%); }
-.crosshair::after { height: 100%; width: 3px; top: 0; left: 50%; transform: translateX(-50%); }
+.crosshair span { left: 50%; top: 50%; width: 8px; height: 8px; border-radius: 50%; transform: translate(-50%, -50%); background: var(--yellow); }
+.crosshair::before { width: 100%; height: 4px; left: 0; top: 50%; transform: translateY(-50%); }
+.crosshair::after { height: 100%; width: 4px; top: 0; left: 50%; transform: translateX(-50%); }
+.crosshair.firing { animation: crossfire 0.12s ease-out; }
+.crosshair.hit span { background: #fff; transform: translate(-50%, -50%) scale(1.7); }
+.crosshair.kill { animation: crosskill 0.42s cubic-bezier(.2, 1.4, .3, 1); }
 .hitmarker {
   position: absolute;
   left: 50%;
   top: 48%;
-  width: 28px;
-  height: 28px;
-  transform: translate(-50%, -50%) scale(0.4);
+  width: 54px;
+  height: 54px;
+  margin: -27px 0 0 -27px;
   opacity: 0;
-  border: 4px solid #fff;
-  border-radius: 6px;
-  box-shadow: 0 0 0 3px var(--ink);
+  pointer-events: none;
 }
-.hitmarker.show { animation: hitpop 0.16s ease-out forwards; }
-.hitmarker.head { border-color: var(--yellow); }
-.hitmarker.hurt { border-color: var(--pink); }
+.hitmarker::before, .hitmarker::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 22px;
+  height: 6px;
+  background: #fff;
+  border: 3px solid var(--ink);
+  border-radius: 99px;
+}
+.hitmarker::before { transform: translate(-50%, -50%) rotate(45deg); }
+.hitmarker::after { transform: translate(-50%, -50%) rotate(-45deg); }
+.hitmarker.show { animation: hitpop 0.18s ease-out forwards; }
+.hitmarker.head::before, .hitmarker.head::after { background: var(--yellow); width: 30px; height: 7px; }
+.hitmarker.hurt::before, .hitmarker.hurt::after { background: var(--pink); }
+.hitmarker.kill::before, .hitmarker.kill::after { background: var(--yellow); width: 34px; height: 8px; }
 .weapon-card { position: absolute; right: 16px; bottom: 16px; padding: 10px 12px; min-width: 180px; z-index: 4; }
 .weapon-name { font-family: "Lilita One", sans-serif; font-size: 22px; }
 .ammo { font-size: 18px; }
 .meter, .dash-meter { height: 12px; border: 3px solid var(--ink); border-radius: 999px; overflow: hidden; background: #fff; margin-top: 6px; }
 .meter div, .dash-meter div { height: 100%; width: 0; background: var(--sky); }
-.dash-meter { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 6px; height: auto; border: 0; background: transparent; overflow: visible; }
-.dash-meter div { height: 12px; border: 3px solid var(--ink); border-radius: 999px; background: var(--mint); }
-.countdown-banner, .respawn-banner {
+.dash-meter { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 8px; height: auto; border: 0; background: transparent; overflow: visible; }
+.dash-meter div { height: 14px; border: 3px solid var(--ink); border-radius: 999px; background: #d7d0c4; }
+.dash-label { font-family: "Lilita One", sans-serif; font-size: 16px; min-width: 3.2ch; letter-spacing: 0.04em; }
+.dash-meter.ready div { background: var(--mint); }
+.dash-meter.ready .dash-label { color: #138a52; }
+.dash-meter.ready { animation: dashReady 0.7s ease-in-out infinite; }
+.dash-meter.active div { background: var(--yellow); }
+.dash-meter.active .dash-label { color: #b8860b; }
+.countdown-banner, .streak-banner {
   position: absolute;
   left: 50%;
   top: 22%;
@@ -543,7 +573,37 @@ button { cursor: pointer; }
   z-index: 4;
   pointer-events: none;
 }
-.respawn-banner { font-size: 36px; top: 36%; }
+.streak-banner {
+  top: 16%;
+  font-size: 54px;
+  color: var(--yellow);
+  opacity: 0;
+}
+.streak-banner.pop { animation: streakIn 0.45s cubic-bezier(.2, 1.5, .3, 1) forwards; }
+.streak-banner.mine { font-size: 64px; color: #fff; }
+.respawn-banner {
+  position: absolute;
+  left: 50%;
+  top: 30%;
+  transform: translateX(-50%);
+  z-index: 4;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  background: var(--paper);
+  color: var(--ink);
+  border: 4px solid var(--ink);
+  border-radius: 22px;
+  padding: 12px 22px 14px;
+  box-shadow: 0 6px 0 var(--ink);
+  text-align: center;
+  animation: pop 0.28s cubic-bezier(.2, 1.4, .3, 1);
+}
+.respawn-banner strong { font-family: "Lilita One", sans-serif; font-size: 32px; line-height: 1; }
+.respawn-banner span { font-weight: 800; }
+.respawn-banner.shield { background: #d7f6ff; }
 .aim-prompt {
   position: absolute;
   inset: 0;
@@ -649,8 +709,25 @@ body.is-touch .touch-controls { display: block; }
   to { transform: translateY(-46px); opacity: 0; }
 }
 @keyframes hitpop {
-  0% { opacity: 1; transform: translate(-50%, -50%) scale(0.5); }
-  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.35); }
+  0% { opacity: 1; transform: scale(1.35) rotate(-10deg); }
+  100% { opacity: 0; transform: scale(0.7) rotate(12deg); }
+}
+@keyframes crossfire {
+  0% { transform: translate(-50%, -50%) scale(1.35); }
+  100% { transform: translate(-50%, -50%) scale(1); }
+}
+@keyframes crosskill {
+  0% { transform: translate(-50%, -50%) scale(0.6) rotate(-12deg); }
+  40% { transform: translate(-50%, -50%) scale(1.45) rotate(8deg); }
+  100% { transform: translate(-50%, -50%) scale(1) rotate(0); }
+}
+@keyframes streakIn {
+  0% { opacity: 0; transform: translateX(-50%) scale(0.4) rotate(-6deg); }
+  55% { opacity: 1; transform: translateX(-50%) scale(1.08) rotate(2deg); }
+  100% { opacity: 1; transform: translateX(-50%) scale(1) rotate(0); }
+}
+@keyframes dashReady {
+  50% { transform: scale(1.04); }
 }
 @keyframes pulse {
   50% { transform: scale(1.03); }
@@ -662,12 +739,13 @@ body.is-touch .touch-controls { display: block; }
   .mode-card { min-height: 0; }
   .mode-card h2, .panel-title { font-size: 26px; }
   .scoreboard { top: 86px; width: 140px; }
-  .killfeed { display: none; }
+  .killfeed { top: auto; bottom: 118px; left: 12px; right: auto; width: min(210px, 58vw); max-height: 22vh; overflow: hidden; }
+  .streak-banner, .streak-banner.mine { font-size: 36px; }
   .countdown-banner { font-size: 64px; }
   .health-card { min-width: 0; flex: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .btn, .mode-card, .teaser, .health-fill { transition: none; }
-  .phase-shake .reveal-crate, .health-card.low, .bit, .floater { animation: none; }
+  .phase-shake .reveal-crate, .health-card.low, .bit, .floater, .streak-banner, .dash-meter.ready, .crosshair { animation: none; }
 }

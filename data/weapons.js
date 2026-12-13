@@ -1,6 +1,7 @@
 /**
  * Weapon catalog. Add an object to this list to add a weapon.
  * The match reads the numbers; the renderer uses `id` and `color` for the model.
+ * `recoil` / `recoilYaw` are view kicks in radians. `recoilRecover` is how fast that kick eases back.
  *
  * fireMode: "semi" (one shot per click) or "auto" (hold to fire).
  * kind: "hitscan" (instant) or "projectile" (travels, can splash).
@@ -28,6 +29,9 @@ export const WEAPONS = [
     falloffEnd: 46,
     color: "#FFE14A",
     tracer: "#FFF3A0",
+    recoil: 0.022,
+    recoilYaw: 0.008,
+    recoilRecover: 12,
   },
   {
     id: "confetti-cannon",
@@ -51,6 +55,9 @@ export const WEAPONS = [
     falloffEnd: 15,
     color: "#FF5D8F",
     tracer: "#FFD0E4",
+    recoil: 0.058,
+    recoilYaw: 0.02,
+    recoilRecover: 6,
   },
   {
     id: "gumball-lobber",
@@ -76,6 +83,9 @@ export const WEAPONS = [
     bounces: 1,
     color: "#3DDC97",
     tracer: "#B8FFD9",
+    recoil: 0.034,
+    recoilYaw: 0.01,
+    recoilRecover: 7,
   },
   {
     id: "zap-repeater",
@@ -99,6 +109,9 @@ export const WEAPONS = [
     falloffEnd: 38,
     color: "#4C9BFF",
     tracer: "#E7F8FF",
+    recoil: 0.011,
+    recoilYaw: 0.007,
+    recoilRecover: 16,
   },
   {
     id: "party-popper",
@@ -124,6 +137,9 @@ export const WEAPONS = [
     bounces: 0,
     color: "#C77DFF",
     tracer: "#F3D9FF",
+    recoil: 0.072,
+    recoilYaw: 0.016,
+    recoilRecover: 5,
   },
 ];
 

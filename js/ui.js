@@ -668,6 +668,11 @@ export function createUI(deps) {
     const sens = labeled("Look sensitivity", slider("sensitivity", 0.4, 2.2, 0.05));
     const sfx = labeled("Sound", slider("sfx", 0, 1, 0.05));
     const shake = labeled("Screen shake", slider("shake", 0, 1.4, 0.05));
+    const quality = choice("Graphics", "quality", [
+      { id: "low", label: "Low" },
+      { id: "medium", label: "Medium" },
+      { id: "high", label: "High" },
+    ]);
     const invert = check("Invert look up / down", "invertY");
     const numbers = check("Damage numbers", "damageNumbers");
     const reset = button("Reset collection", "btn-ghost", () => {
@@ -684,12 +689,37 @@ export function createUI(deps) {
       deps.onReset();
       show("lobby");
     });
-    form.append(name, sens, sfx, shake, invert, numbers, reset);
+    form.append(name, sens, sfx, shake, quality, invert, numbers, reset);
     panel.append(form, el("p", "hint", "Collection, Popcoins, pity, and these settings stay in local storage on this device."));
     screen.append(panel);
     screenRoot.append(screen);
     screens.set("settings", screen);
-    screen._fields = { name: name.querySelector("input"), sens: sens.querySelector("input"), sfx: sfx.querySelector("input"), shake: shake.querySelector("input"), invert: invert.querySelector("input"), numbers: numbers.querySelector("input") };
+    screen._fields = {
+      name: name.querySelector("input"),
+      sens: sens.querySelector("input"),
+      sfx: sfx.querySelector("input"),
+      shake: shake.querySelector("input"),
+      quality: quality.querySelector(".choice"),
+      invert: invert.querySelector("input"),
+      numbers: numbers.querySelector("input"),
+    };
+  }
+
+  function choice(text, key, options) {
+    const wrap = el("div", "set-row");
+    const group = el("div", "choice");
+    for (const option of options) {
+      const pick = button(option.label, "btn-small btn-ghost", () => {
+        save.settings[key] = option.id;
+        deps.persist();
+        deps.onSettings();
+        refreshSettings();
+      });
+      pick.dataset.id = option.id;
+      group.append(pick);
+    }
+    wrap.append(el("span", null, text), group);
+    return wrap;
   }
 
   function labeled(text, field) {
@@ -743,6 +773,9 @@ export function createUI(deps) {
     fields.sens.value = String(save.settings.sensitivity);
     fields.sfx.value = String(save.settings.sfx);
     fields.shake.value = String(save.settings.shake);
+    for (const pick of fields.quality.children) {
+      pick.classList.toggle("on", pick.dataset.id === save.settings.quality);
+    }
     fields.invert.checked = !!save.settings.invertY;
     fields.numbers.checked = !!save.settings.damageNumbers;
   }
@@ -776,9 +809,11 @@ export function createUI(deps) {
     reload.append(reloadFill);
     const dash = el("div", "dash-meter");
     const dashFill = el("div");
-    dash.append(el("span", null, "Dash"), dashFill);
+    const dashLabel = el("span", "dash-label", "DASH");
+    dash.append(dashLabel, dashFill);
     weapon.append(weaponName, ammo, reload, dash);
     const countdown = el("div", "countdown-banner hidden");
+    const streak = el("div", "streak-banner hidden");
     const respawn = el("div", "respawn-banner hidden");
     const aim = el("button", "aim-prompt hidden", "Click to aim");
     aim.type = "button";
@@ -795,7 +830,7 @@ export function createUI(deps) {
     const reloadBtn = el("button", "touch-btn reload-btn", "Reload");
     reloadBtn.type = "button";
     touch.append(stick, fire, dashBtn, reloadBtn);
-    rootNode.append(top, score, feed, cross, marker, weapon, countdown, respawn, aim, look, touch);
+    rootNode.append(top, score, feed, cross, marker, weapon, countdown, streak, respawn, aim, look, touch);
     return {
       root: rootNode,
       fill,
@@ -812,8 +847,11 @@ export function createUI(deps) {
       ammo,
       reload,
       reloadFill,
+      dash,
       dashFill,
+      dashLabel,
       countdown,
+      streak,
       respawn,
       aim,
       look,
@@ -873,10 +911,14 @@ export function createUI(deps) {
     hud.ammo.textContent = local.reloadIn > 0 ? "Reloading" : `${local.ammo} / ${weapon.magazine}`;
     hud.reload.classList.toggle("on", local.reloadIn > 0);
     hud.reloadFill.style.width = local.reloadIn > 0 ? `${(1 - local.reloadIn / (local.reloadMax || weapon.reload)) * 100}%` : "0%";
+    const dashReady = local.alive && local.dashCd <= 0 && local.dashing <= 0;
     const dashPct = local.dashCd <= 0 ? 1 : 1 - local.dashCd / (local.dashMax || 2.4);
     hud.dashFill.style.width = `${Math.max(0, dashPct) * 100}%`;
+    hud.dash.classList.toggle("ready", dashReady);
+    hud.dash.classList.toggle("active", local.dashing > 0);
+    hud.dashLabel.textContent = local.dashing > 0 ? "ZIP" : dashReady ? "DASH" : local.dashCd.toFixed(1);
     const spread = (weapon.spread || 0) + (local.bloom || 0);
-    hud.cross.style.setProperty("--spread", `${18 + spread * 420}px`);
+    hud.cross.style.setProperty("--spread", `${22 + spread * 460}px`);
     hud.cross.classList.toggle("hidden", !local.alive || state.phase !== "playing");
 
     if (state.phase === "countdown") {
@@ -892,10 +934,19 @@ export function createUI(deps) {
     }
 
     if (!local.alive && state.phase === "playing") {
+      hud.respawn.classList.remove("hidden", "shield");
+      const who = local.lastAttackerName ? `Popped by ${local.lastAttackerName}` : "Popped!";
+      hud.respawn.replaceChildren(
+        el("strong", null, who),
+        el("span", null, `Back in ${Math.max(0, local.respawnIn).toFixed(1)}s`),
+      );
+    } else if (local.alive && local.invuln > 0.05 && state.phase === "playing" && local.dashing <= 0) {
       hud.respawn.classList.remove("hidden");
-      hud.respawn.textContent = `Popped! Back in ${Math.max(0, local.respawnIn).toFixed(1)}s`;
+      hud.respawn.classList.add("shield");
+      hud.respawn.replaceChildren(el("strong", null, "Spawn shield"));
     } else {
       hud.respawn.classList.add("hidden");
+      hud.respawn.classList.remove("shield");
     }
 
     const ranked = [...state.players].sort((a, b) => b.kills - a.kills || b.damage - a.damage);
@@ -939,19 +990,48 @@ export function createUI(deps) {
   }
 
   function flashHit(kind) {
+    hud.marker.className = "hitmarker";
+    void hud.marker.offsetWidth;
     hud.marker.className = `hitmarker show ${kind}`;
     clearTimeout(flashHit.timer);
     flashHit.timer = setTimeout(() => {
       hud.marker.className = "hitmarker";
-    }, 160);
+    }, kind === "kill" ? 280 : 180);
+  }
+
+  function punchCross(kind) {
+    hud.cross.classList.remove("firing", "hit", "kill");
+    void hud.cross.offsetWidth;
+    hud.cross.classList.add(kind);
+    clearTimeout(punchCross.timer);
+    punchCross.timer = setTimeout(() => hud.cross.classList.remove(kind), kind === "kill" ? 420 : 140);
+  }
+
+  function showStreak(count, mine) {
+    const labels = { 2: "Double Pop!", 3: "Triple Pop!", 4: "Party Streak!", 5: "Unstoppable!" };
+    const text = count >= 6 ? "Popstar!" : labels[count];
+    if (!text) return;
+    hud.streak.textContent = text;
+    hud.streak.classList.remove("hidden", "pop", "mine");
+    hud.streak.classList.toggle("mine", !!mine);
+    void hud.streak.offsetWidth;
+    hud.streak.classList.add("pop");
+    clearTimeout(showStreak.timer);
+    showStreak.timer = setTimeout(() => hud.streak.classList.add("hidden"), 1400);
   }
 
   function pushKill(event) {
-    const row = el("li", null, `${event.killerName} popped ${event.victimName}`);
+    const row = el("li", event.localKill ? "mine" : "");
+    row.append(
+      el("b", null, event.killerName || "Arena"),
+      document.createTextNode(" popped "),
+      el("span", null, event.victimName || "someone"),
+    );
+    if (event.streak >= 2) row.append(el("em", null, ` ×${event.streak}`));
     hud.feed.prepend(row);
     killRows.push(row);
-    while (hud.feed.children.length > 4) hud.feed.lastChild.remove();
-    setTimeout(() => row.remove(), 4200);
+    while (hud.feed.children.length > 5) hud.feed.lastChild.remove();
+    setTimeout(() => row.remove(), 4600);
   }
 
   function showResults(reward) {
@@ -993,6 +1073,7 @@ export function createUI(deps) {
   function hideHud() {
     hud.root.classList.add("hidden");
     hud.feed.replaceChildren();
+    hud.streak.classList.add("hidden");
     world.replaceChildren();
     hidePause();
     hideResults();
@@ -1015,6 +1096,8 @@ export function createUI(deps) {
     updateNameplates,
     spawnDamage,
     flashHit,
+    punchCross,
+    showStreak,
     pushKill,
     showResults,
     hideResults,

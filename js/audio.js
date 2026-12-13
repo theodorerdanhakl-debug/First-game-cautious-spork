@@ -106,7 +106,10 @@ export function createAudio() {
     ui: () => blip({ freq: 520, dur: 0.05, type: "triangle", volume: 0.1, slide: 180 }),
     back: () => blip({ freq: 340, dur: 0.06, type: "triangle", volume: 0.08, slide: -120 }),
     deny: () => blip({ freq: 180, dur: 0.12, type: "square", volume: 0.1, slide: -80 }),
-    dash: () => blip({ freq: 440, dur: 0.14, type: "sine", volume: 0.12, slide: 360, noise: 0.35, noiseFreq: 1400, noiseSlide: -800, filter: "highpass" }),
+    dash: () => {
+      blip({ freq: 320, dur: 0.16, type: "sine", volume: 0.14, slide: 520, noise: 0.55, noiseFreq: 1800, noiseSlide: -1100, filter: "highpass" });
+      blip({ freq: 880, dur: 0.08, type: "triangle", volume: 0.08, slide: 240, delay: 0.02 });
+    },
     hit: () => blip({ freq: 880, dur: 0.05, type: "square", volume: 0.1, slide: 200 }),
     headshot: () => blip({ freq: 1180, dur: 0.08, type: "square", volume: 0.12, slide: 240 }),
     hurt: () => blip({ freq: 220, dur: 0.1, type: "triangle", volume: 0.14, slide: -80 }),
@@ -114,6 +117,12 @@ export function createAudio() {
       blip({ freq: 523, dur: 0.1, type: "triangle", volume: 0.12, slide: 40 });
       blip({ freq: 784, dur: 0.14, type: "triangle", volume: 0.12, slide: 30, delay: 0.07 });
     },
+    streak: () => {
+      [659, 880, 1174].forEach((freq, index) => {
+        blip({ freq, dur: 0.12, type: "triangle", volume: 0.13, slide: 40, delay: index * 0.06 });
+      });
+    },
+    down: () => blip({ freq: 196, dur: 0.22, type: "triangle", volume: 0.16, slide: -90, noise: 0.25, noiseFreq: 400, noiseSlide: -200 }),
     explode: () => blip({ freq: 160, dur: 0.28, type: "sine", volume: 0.2, slide: -90, noise: 0.8, noiseFreq: 380, noiseSlide: -220 }),
     reload: () => blip({ freq: 300, dur: 0.06, type: "square", volume: 0.07, slide: -80 }),
     reloaded: () => blip({ freq: 660, dur: 0.07, type: "triangle", volume: 0.1, slide: 80 }),

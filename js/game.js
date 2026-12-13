@@ -21,6 +21,7 @@ import {
   rayGround,
   rayObstacles,
   resolveCircle,
+  segmentBlocked,
   wishDirection,
   wrapAngle,
 } from "./math.js";
@@ -124,7 +125,9 @@ export function createMatch(options) {
       yaw: yawTowardOrigin(placed.x, placed.z),
       pitch: 0,
       vx: 0,
+      vy: 0,
       vz: 0,
+      grounded: true,
       health: character.health,
       maxHealth: character.health,
       alive: true,
@@ -141,10 +144,14 @@ export function createMatch(options) {
       fireCd: 0,
       bloom: 0,
       kills: 0,
+      streak: 0,
       deaths: 0,
       damage: 0,
       lastHurt: -10,
       lastAttackerId: null,
+      lastAttackerName: null,
+      recoilPitch: 0,
+      recoilYaw: 0,
     };
     if (countdown <= 0) player.invuln = 0;
     state.players.push(player);
@@ -166,6 +173,7 @@ export function createMatch(options) {
     target.health -= dealt;
     target.lastHurt = state.elapsed;
     target.lastAttackerId = attacker ? attacker.id : null;
+    target.lastAttackerName = attacker ? attacker.name : null;
     if (attacker && attacker.id !== target.id) attacker.damage += dealt;
     state.events.push({
       type: "hit",
@@ -191,10 +199,17 @@ export function createMatch(options) {
     victim.deaths += 1;
     victim.respawnIn = MATCH.respawn;
     victim.vx = 0;
+    victim.vy = 0;
     victim.vz = 0;
+    victim.y = 0;
+    victim.grounded = true;
     victim.dashing = 0;
+    victim.streak = 0;
+    let streak = 0;
     if (attacker && attacker.id !== victim.id) {
       attacker.kills += 1;
+      attacker.streak = (attacker.streak || 0) + 1;
+      streak = attacker.streak;
       if (attacker.isLocal) state.hitstop = MATCH.hitstop;
       if (attacker.kills >= state.killLimit && state.phase === "playing") endMatch();
     }
@@ -204,6 +219,8 @@ export function createMatch(options) {
       killerName: attacker ? attacker.name : "Arena",
       victimId: victim.id,
       victimName: victim.name,
+      streak,
+      localKill: !!(attacker && attacker.isLocal && attacker.id !== victim.id),
     });
   }
 
@@ -225,12 +242,13 @@ export function createMatch(options) {
     if (obstacle) consider(obstacle.t, "world");
     for (const other of state.players) {
       if (other.id === ignoreId || !other.alive) continue;
-      const inside = distToCapsule(origin.x, origin.y, origin.z, other.x, other.z, PLAYER.radius, PLAYER.height);
+      const lifted = { x: origin.x, y: origin.y - (other.y || 0), z: origin.z };
+      const inside = distToCapsule(lifted.x, lifted.y, lifted.z, other.x, other.z, PLAYER.radius, PLAYER.height);
       if (inside <= PLAYER.radius + 0.08) {
-        consider(0.041, "player", other, origin.y >= PLAYER.height * 0.72);
+        consider(0.041, "player", other, lifted.y >= PLAYER.height * 0.72);
         continue;
       }
-      const hit = rayCapsule(origin, dir, other.x, other.z, PLAYER.radius, PLAYER.height);
+      const hit = rayCapsule(lifted, dir, other.x, other.z, PLAYER.radius, PLAYER.height);
       if (hit) consider(hit.t, "player", other, hit.head);
     }
     return {
@@ -379,16 +397,12 @@ export function createMatch(options) {
       const hits = new Map();
       for (let i = 0; i < pellets; i += 1) {
         const look = deviate(ray.dir, spread, rng);
-        const seen = firstImpact(ray.origin, look, weapon.range || 48, player.id);
-        const muzzle = muzzleOf(player);
-        const dir = norm(seen.point.x - muzzle.x, seen.point.y - muzzle.y, seen.point.z - muzzle.z);
-        const travel = Math.hypot(seen.point.x - muzzle.x, seen.point.y - muzzle.y, seen.point.z - muzzle.z) + 0.45;
-        const confirmed = firstImpact(muzzle, dir, Math.min(travel, weapon.range || 48), player.id);
+        const confirmed = resolveShot(player, look, weapon.range || 48);
         state.events.push({
           type: "tracer",
-          x1: muzzle.x,
-          y1: muzzle.y,
-          z1: muzzle.z,
+          x1: confirmed.muzzle.x,
+          y1: confirmed.muzzle.y,
+          z1: confirmed.muzzle.z,
           x2: confirmed.point.x,
           y2: confirmed.point.y,
           z2: confirmed.point.z,
@@ -400,6 +414,8 @@ export function createMatch(options) {
           y: confirmed.point.y,
           z: confirmed.point.z,
           color: confirmed.kind === "player" ? "#fff6c8" : "#ffe1a8",
+          hit: confirmed.kind === "player",
+          head: !!confirmed.head,
         });
         if (confirmed.kind === "player" && confirmed.player) {
           const distance = Math.hypot(confirmed.player.x - player.x, confirmed.player.z - player.z);
@@ -418,6 +434,49 @@ export function createMatch(options) {
     }
 
     if (player.ammo <= 0) beginReload(player, weapon);
+    kickRecoil(player, weapon);
+  }
+
+  /**
+   * The crosshair ray decides what you aimed at. The muzzle only confirms
+   * that a wall does not sit between the gun and that point, so a shoulder
+   * offset cannot turn a centered shot into a miss or a shot through cover.
+   */
+  function resolveShot(player, look, range) {
+    const ray = aimRay(player);
+    const seen = firstImpact(ray.origin, look, range, player.id);
+    const muzzle = muzzleOf(player);
+    const dx = seen.point.x - muzzle.x;
+    const dy = seen.point.y - muzzle.y;
+    const dz = seen.point.z - muzzle.z;
+    const gap = Math.hypot(dx, dy, dz);
+    const dir = gap > 1e-4 ? norm(dx, dy, dz) : look;
+    if (seen.kind === "player" && seen.player && !segmentBlocked(muzzle, seen.point, arena.obstacles)) {
+      return { ...seen, muzzle, dir };
+    }
+    const confirmed = firstImpact(muzzle, dir, Math.min(gap + 0.4, range), player.id);
+    return { ...confirmed, muzzle, dir };
+  }
+
+  function kickRecoil(player, weapon) {
+    if (!player.isLocal) return;
+    const pitch = weapon.recoil || 0.016;
+    const yaw = (rng() - 0.5) * (weapon.recoilYaw || pitch * 0.4);
+    player.pitch = clamp(player.pitch + pitch, -0.62, 0.86);
+    player.yaw = wrapAngle(player.yaw + yaw);
+    player.recoilPitch += pitch;
+    player.recoilYaw += yaw;
+  }
+
+  function recoverRecoil(player, weapon, dt) {
+    if (!player.recoilPitch && !player.recoilYaw) return;
+    const rate = (weapon.recoilRecover || 10) * dt;
+    const dp = clamp(player.recoilPitch, -rate, rate);
+    const dy = clamp(player.recoilYaw, -rate, rate);
+    player.pitch = clamp(player.pitch - dp, -0.62, 0.86);
+    player.yaw = wrapAngle(player.yaw - dy);
+    player.recoilPitch -= dp;
+    player.recoilYaw -= dy;
   }
 
   function bounceProjectile(projectile, normal) {
@@ -514,7 +573,7 @@ export function createMatch(options) {
           if (!player.alive || player.id === projectile.ownerId) continue;
           const gap = distToCapsule(
             projectile.x,
-            projectile.y,
+            projectile.y - (player.y || 0),
             projectile.z,
             player.x,
             player.z,
@@ -576,32 +635,40 @@ export function createMatch(options) {
     if (!player.alive) {
       player.respawnIn -= dt;
       player.vx = 0;
+      player.vy = 0;
       player.vz = 0;
+      player.y = 0;
+      if (player.isLocal) {
+        player.yaw = wrapAngle(player.yaw + input.lookX);
+        player.pitch = clamp(player.pitch + input.lookY, -0.35, 0.55);
+      }
       if (player.respawnIn <= 0 && state.phase === "playing") {
         const spot = farthestSpawn(arena, state.players, player.id);
         const placed = resolveCircle(spot.x, spot.z, PLAYER.radius, arena);
         player.x = placed.x;
         player.z = placed.z;
+        player.y = 0;
+        player.vy = 0;
+        player.grounded = true;
         player.health = player.maxHealth;
         player.alive = true;
         player.invuln = MATCH.spawnInvuln;
         player.ammo = weapon.magazine;
         player.reloadIn = 0;
         player.bloom = 0;
+        player.recoilPitch = 0;
+        player.recoilYaw = 0;
         player.yaw = yawTowardOrigin(placed.x, placed.z);
         player.pitch = 0;
-        state.events.push({ type: "respawn", playerId: player.id });
+        state.events.push({ type: "respawn", playerId: player.id, local: player.isLocal });
       }
       return;
     }
 
     const command = commandFor(player, input, dt);
+    recoverRecoil(player, weapon, dt);
     const wish = wishDirection(player.yaw, command.moveX, command.moveZ);
-    if (player.dashing > 0) {
-      player.dashing -= dt;
-      player.vx = player.dashX * character.dashSpeed;
-      player.vz = player.dashZ * character.dashSpeed;
-    } else if (command.dashEdge && player.dashCd <= 0) {
+    if (player.dashing <= 0 && command.dashEdge && player.dashCd <= 0) {
       const length = Math.hypot(wish.x, wish.z);
       const basis = flatBasis(player.yaw);
       player.dashX = length > 0.15 ? wish.x / length : basis.forwardX;
@@ -611,22 +678,20 @@ export function createMatch(options) {
       player.dashMax = character.dashCooldown;
       player.vx = player.dashX * character.dashSpeed;
       player.vz = player.dashZ * character.dashSpeed;
+      player.vy = Math.max(player.vy, MOVE.dashHop);
+      player.grounded = false;
+      player.invuln = Math.max(player.invuln, MATCH.dashInvuln);
       state.events.push({
         type: "dash",
         playerId: player.id,
         x: player.x,
-        y: 0.7,
+        y: player.y + 0.7,
         z: player.z,
         color: character.colors.body,
+        local: player.isLocal,
       });
-    } else {
-      const accel = 48;
-      player.vx = approachAxis(player.vx, wish.x * character.speed, accel * dt);
-      player.vz = approachAxis(player.vz, wish.z * character.speed, accel * dt);
     }
-
-    player.x += player.vx * dt;
-    player.z += player.vz * dt;
+    stepMotion(player, character, wish, dt);
     return command;
   }
 
@@ -729,8 +794,67 @@ export function createMatch(options) {
   };
 }
 
-function approachAxis(current, target, maxDelta) {
-  const delta = target - current;
-  if (Math.abs(delta) <= maxDelta) return target;
-  return current + Math.sign(delta) * maxDelta;
+const MOVE = {
+  groundAccel: 120,
+  groundFriction: 28,
+  airAccel: 36,
+  dashHop: 5.4,
+  gravity: 34,
+};
+
+function stepMotion(player, character, wish, dt) {
+  const speed = character.speed;
+  if (player.dashing > 0) {
+    player.dashing -= dt;
+    const tx = player.dashX * character.dashSpeed + wish.x * speed * 0.35;
+    const tz = player.dashZ * character.dashSpeed + wish.z * speed * 0.35;
+    accelerate(player, tx, tz, MOVE.airAccel, dt);
+  } else if (player.grounded) {
+    const mag = Math.hypot(wish.x, wish.z);
+    if (mag < 0.08) applyFriction(player, MOVE.groundFriction, dt);
+    else accelerate(player, wish.x * speed, wish.z * speed, MOVE.groundAccel, dt);
+  } else {
+    accelerate(player, wish.x * speed, wish.z * speed, MOVE.airAccel, dt);
+  }
+
+  player.x += player.vx * dt;
+  player.z += player.vz * dt;
+  if (!player.grounded || player.vy > 0) {
+    player.vy -= MOVE.gravity * dt;
+    player.y += player.vy * dt;
+    if (player.y <= 0) {
+      player.y = 0;
+      player.vy = 0;
+      player.grounded = true;
+    } else {
+      player.grounded = false;
+    }
+  }
+}
+
+function accelerate(player, tx, tz, accel, dt) {
+  const target = Math.hypot(tx, tz);
+  if (target < 1e-4) return;
+  const dirX = tx / target;
+  const dirZ = tz / target;
+  const current = player.vx * dirX + player.vz * dirZ;
+  const add = target - current;
+  if (add <= 0) return;
+  const gain = Math.min(add, accel * dt);
+  player.vx += dirX * gain;
+  player.vz += dirZ * gain;
+}
+
+function applyFriction(player, friction, dt) {
+  const speed = Math.hypot(player.vx, player.vz);
+  if (speed < 0.08) {
+    player.vx = 0;
+    player.vz = 0;
+    return;
+  }
+  const rate = speed > 9 ? friction * 1.7 : friction;
+  const drop = Math.min(speed, rate * dt);
+  const scale = (speed - drop) / speed;
+  player.vx *= scale;
+  player.vz *= scale;
 }

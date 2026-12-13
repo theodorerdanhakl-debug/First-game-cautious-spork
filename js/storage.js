@@ -23,6 +23,7 @@ export function defaultSave() {
       sfx: 0.75,
       shake: 1,
       damageNumbers: true,
+      quality: "high",
       characterId: "pip",
       weaponId: "pop-pistol",
       bots: 5,
@@ -61,6 +62,7 @@ export function normalizeSave(raw) {
   save.settings.sensitivity = clampSetting(save.settings.sensitivity, 0.4, 2.2, 1);
   save.settings.sfx = clampSetting(save.settings.sfx, 0, 1, 0.75);
   save.settings.shake = clampSetting(save.settings.shake, 0, 1.4, 1);
+  if (!["low", "medium", "high"].includes(save.settings.quality)) save.settings.quality = "high";
   save.settings.bots = Math.round(clampSetting(save.settings.bots, 1, 7, 5));
   save.modifiers = { luck: clampSetting(save.modifiers && save.modifiers.luck, 0, 1, 0) };
   if (!save.pity || typeof save.pity !== "object") save.pity = {};

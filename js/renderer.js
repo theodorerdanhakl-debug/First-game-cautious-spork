@@ -42,8 +42,13 @@ export function createRenderer(canvas) {
   const particles = [];
   const ghosts = [];
   const tracers = [];
+  const flashes = [];
+  const rings = [];
+  const speedLines = [];
   let trauma = 0;
   let shakeScale = 1;
+  let fovKick = 0;
+  let quality = "high";
   let time = 0;
   let menuAngle = 0.4;
 
@@ -263,6 +268,14 @@ export function createRenderer(canvas) {
     hand.scale.setScalar(1.7);
     bob.add(hand);
 
+    const shield = new THREE.Mesh(
+      new THREE.SphereGeometry(0.78 * proportions.width, 14, 10),
+      new THREE.MeshBasicMaterial({ color: 0xb8f4ff, transparent: true, opacity: 0.32, depthWrite: false }),
+    );
+    shield.position.y = 0.95 * proportions.height;
+    shield.visible = false;
+    bob.add(shield);
+
     const marker = new THREE.Mesh(
       new THREE.TorusGeometry(0.52, 0.045, 6, 18),
       new THREE.MeshBasicMaterial({ color: def.colors.accent }),
@@ -279,8 +292,11 @@ export function createRenderer(canvas) {
       mats,
       shadow,
       marker,
+      shield,
+      handHome: hand.position.clone(),
       weaponId: null,
       flash: 0,
+      kick: 0,
       squash: 1,
       trail: 0,
       characterId: def.id,
@@ -378,19 +394,28 @@ export function createRenderer(canvas) {
       seen.add(player.id);
       const view = ensureFighter(player);
       const data = view.userData;
-      view.position.set(player.x, 0, player.z);
+      view.position.set(player.x, player.y || 0, player.z);
       view.rotation.y = player.yaw + Math.PI;
       const moving = Math.hypot(player.vx, player.vz);
       const bob = Math.sin(time * 11 + player.x * 2) * 0.055 * clamp(moving / 7, 0, 1);
       data.bob.position.y = bob;
-      const stretching = player.dashing > 0 ? 1.2 : 1;
+      const stretching = player.dashing > 0 ? 1.28 : 1;
       data.squash = lerp(data.squash, 1, 1 - Math.pow(0.02, dt || 0.016));
       const squash = data.squash;
-      data.bob.scale.set((stretching > 1 ? 0.86 : 1) / squash, stretching * squash, 1);
-      data.hand.rotation.x = -player.pitch;
+      data.bob.scale.set((stretching > 1 ? 0.82 : 1) / squash, stretching * squash, 1);
+      data.kick = Math.max(0, data.kick - dt * 9);
+      data.hand.position.z = data.handHome.z - data.kick * 0.28;
+      data.hand.rotation.x = -player.pitch - data.kick * 0.4;
+      data.shadow.position.y = 0.03 - (player.y || 0);
       for (const pupil of data.pupils) pupil.position.y = player.pitch * 0.04;
-      const blink = player.alive && (player.invuln <= 0 || Math.sin(time * 28) > 0);
+      const shielded = player.alive && player.invuln > 0 && player.dashing <= 0;
+      const blink = player.alive && (!shielded || Math.sin(time * 22) > 0);
       view.visible = blink;
+      data.shield.visible = shielded && blink;
+      if (data.shield.visible) {
+        const pulse = 1 + Math.sin(time * 16) * 0.06;
+        data.shield.scale.setScalar(pulse);
+      }
       data.marker.visible = player.isLocal && player.alive;
       data.flash = Math.max(0, data.flash - dt * 3.2);
       for (const material of data.mats) {
@@ -400,9 +425,11 @@ export function createRenderer(canvas) {
       }
       if (player.alive && player.dashing > 0) {
         data.trail -= dt;
+        const gap = quality === "low" ? 0.07 : 0.028;
         if (data.trail <= 0) {
-          data.trail = 0.035;
-          spawnGhost(player.x, 0.85, player.z, getCharacter(player.characterId).colors.body);
+          data.trail = gap;
+          spawnGhost(player.x, (player.y || 0) + 0.85, player.z, getCharacter(player.characterId).colors.body, player.vx, player.vz);
+          if (player.isLocal) spawnSpeedLines(player);
         }
       }
     }
@@ -445,25 +472,37 @@ export function createRenderer(canvas) {
       if (event.type === "hit") {
         const view = fighters.get(event.targetId);
         if (view) view.userData.flash = 1;
-        if (view) view.userData.squash = 0.72;
-        burst(event.x, event.y, event.z, event.headshot ? "#FFE14A" : "#ffffff", event.headshot ? 12 : 7, 4.5, 0.08, 0.35);
+        if (view) view.userData.squash = 0.68;
+        burst(event.x, event.y, event.z, event.headshot ? "#FFE14A" : "#ffffff", event.headshot ? 14 : 9, 5.2, 0.09, 0.38);
+        spawnRing(event.x, event.y, event.z, event.headshot ? "#FFE14A" : "#ffffff");
       } else if (event.type === "spark") {
-        burst(event.x, event.y, event.z, event.color || "#FFE14A", 6, 3.2, 0.06, 0.28);
+        burst(event.x, event.y, event.z, event.color || "#FFE14A", event.hit ? 10 : 7, 3.6, 0.07, 0.32);
+        spawnRing(event.x, event.y, event.z, event.hit ? "#fff6c8" : "#ffe1a8");
       } else if (event.type === "explode") {
-        burst(event.x, event.y, event.z, event.color || "#C77DFF", 18, 7, 0.12, 0.5);
-        burst(event.x, event.y + 0.2, event.z, "#FFE14A", 10, 5, 0.08, 0.4);
+        burst(event.x, event.y, event.z, event.color || "#C77DFF", 22, 7.5, 0.14, 0.55);
+        burst(event.x, event.y + 0.2, event.z, "#FFE14A", 12, 5.5, 0.1, 0.42);
+        spawnRing(event.x, event.y, event.z, event.color || "#C77DFF");
       } else if (event.type === "tracer") {
         spawnTracer(event);
       } else if (event.type === "dash") {
-        spawnGhost(event.x, event.y, event.z, event.color);
-        burst(event.x, 0.4, event.z, event.color, 8, 3, 0.07, 0.3);
+        spawnGhost(event.x, event.y, event.z, event.color, 0, 0);
+        burst(event.x, 0.4, event.z, event.color, 10, 4, 0.08, 0.32);
+        if (event.local) fovKick = Math.max(fovKick, 16);
       } else if (event.type === "fire") {
         const view = fighters.get(event.playerId);
-        if (view) view.userData.flash = Math.max(view.userData.flash, 0.45);
+        if (view) {
+          view.userData.flash = Math.max(view.userData.flash, 0.55);
+          view.userData.kick = 1;
+          view.userData.hand.position.z = view.userData.handHome.z - 0.28;
+          const world = new THREE.Vector3();
+          view.userData.hand.getWorldPosition(world);
+          spawnFlash(world.x, world.y, world.z, event.color || "#fff6c2");
+        }
       } else if (event.type === "kill") {
         const view = fighters.get(event.victimId);
         if (view) {
-          burst(view.position.x, 1.1, view.position.z, "#FFE14A", 16, 6, 0.1, 0.45);
+          burst(view.position.x, 1.1, view.position.z, "#FFE14A", 18, 6.5, 0.12, 0.5);
+          burst(view.position.x, 1.3, view.position.z, "#FF5D8F", 8, 4, 0.1, 0.4);
         }
       }
     }
@@ -475,7 +514,8 @@ export function createRenderer(canvas) {
   function placeCamera(state, dt) {
     const local = state.players.find((player) => player.isLocal);
     if (!local) return;
-    const pose = cameraPose(local, arena);
+    const dead = !local.alive;
+    const pose = cameraPose(local, arena, dead ? { dist: 7.6, height: 3.7 } : {});
     const mag = trauma * trauma * shakeScale;
     trauma = Math.max(0, trauma - dt * 1.7);
     const ox = (Math.random() - 0.5) * 0.55 * mag;
@@ -483,10 +523,12 @@ export function createRenderer(canvas) {
     const oz = (Math.random() - 0.5) * 0.55 * mag;
     camera.position.set(pose.x + ox, pose.y + oy, pose.z + oz);
     camera.lookAt(pose.x + pose.dir.x * 10, pose.y + pose.dir.y * 10, pose.z + pose.dir.z * 10);
-    const dashFov = local.dashing > 0 ? 6 : 0;
-    const nextFov = 66 + dashFov;
-    if (Math.abs(camera.fov - nextFov) > 0.05) {
-      camera.fov = lerp(camera.fov, nextFov, 0.2);
+    if (dead) fovKick = lerp(fovKick, 0, 1 - Math.exp(-dt * 6));
+    else if (local.dashing > 0) fovKick = lerp(Math.max(fovKick, 15), 10, 1 - Math.exp(-dt * 14));
+    else fovKick = lerp(fovKick, 0, 1 - Math.exp(-dt * 8));
+    const nextFov = 66 + fovKick;
+    if (Math.abs(camera.fov - nextFov) > 0.02) {
+      camera.fov = nextFov;
       camera.updateProjectionMatrix();
     }
   }
@@ -521,8 +563,14 @@ export function createRenderer(canvas) {
     };
   }
 
+  function fxCount(count) {
+    const scale = quality === "low" ? 0.4 : quality === "medium" ? 0.7 : 1;
+    return Math.max(1, Math.round(count * scale));
+  }
+
   function burst(x, y, z, color, count, speed, size, life) {
-    for (let i = 0; i < count; i += 1) {
+    const total = fxCount(count);
+    for (let i = 0; i < total; i += 1) {
       const mesh = new THREE.Mesh(
         new THREE.BoxGeometry(size, size, size),
         new THREE.MeshBasicMaterial({ color }),
@@ -541,14 +589,67 @@ export function createRenderer(canvas) {
     }
   }
 
-  function spawnGhost(x, y, z, color) {
+  function spawnGhost(x, y, z, color, vx = 0, vz = 0) {
     const mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.34, 10, 8),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.45, depthWrite: false }),
+      new THREE.SphereGeometry(0.38, 10, 8),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55, depthWrite: false }),
+    );
+    mesh.position.set(x, y, z);
+    const stretch = 1 + Math.min(0.8, Math.hypot(vx, vz) / 24);
+    mesh.scale.set(0.72, 0.9, stretch);
+    if (Math.hypot(vx, vz) > 0.2) mesh.lookAt(x + vx, y, z + vz);
+    fxGroup.add(mesh);
+    ghosts.push({ mesh, life: 0.38, max: 0.38 });
+  }
+
+  function spawnFlash(x, y, z, color) {
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.2, 8, 6),
+      new THREE.MeshBasicMaterial({ color: color || "#fff6c2" }),
     );
     mesh.position.set(x, y, z);
     fxGroup.add(mesh);
-    ghosts.push({ mesh, life: 0.28, max: 0.28 });
+    flashes.push({ mesh, life: 0.06, max: 0.06 });
+  }
+
+  function spawnRing(x, y, z, color) {
+    if (quality === "low") return;
+    const mesh = new THREE.Mesh(
+      new THREE.TorusGeometry(0.16, 0.04, 6, 14),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 }),
+    );
+    mesh.position.set(x, y, z);
+    mesh.lookAt(camera.position);
+    fxGroup.add(mesh);
+    rings.push({ mesh, life: 0.24, max: 0.24 });
+  }
+
+  function spawnSpeedLines(player) {
+    if (quality === "low") return;
+    const count = quality === "medium" ? 1 : 2;
+    if (speedLines.length > 28) return;
+    for (let i = 0; i < count; i += 1) {
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.045, 0.045, 1.5),
+        new THREE.MeshBasicMaterial({ color: 0xfff6e4, transparent: true, opacity: 0.85, depthWrite: false }),
+      );
+      const side = (Math.random() - 0.5) * 2.6;
+      const up = 0.45 + Math.random() * 1.8;
+      mesh.position.set(
+        player.x - player.dashX * (0.4 + Math.random()) + player.dashZ * side,
+        (player.y || 0) + up,
+        player.z - player.dashZ * (0.4 + Math.random()) - player.dashX * side,
+      );
+      mesh.lookAt(mesh.position.x + player.dashX, mesh.position.y, mesh.position.z + player.dashZ);
+      fxGroup.add(mesh);
+      speedLines.push({
+        mesh,
+        life: 0.16,
+        max: 0.16,
+        vx: player.dashX * 10,
+        vz: player.dashZ * 10,
+      });
+    }
   }
 
   function spawnTracer(event) {
@@ -557,19 +658,29 @@ export function createRenderer(canvas) {
     const dz = event.z2 - event.z1;
     const length = Math.hypot(dx, dy, dz);
     if (length < 0.05) return;
+    const midX = (event.x1 + event.x2) / 2;
+    const midY = (event.y1 + event.y2) / 2;
+    const midZ = (event.z1 + event.z2) / 2;
     const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(0.06, 0.06, 1),
-      new THREE.MeshBasicMaterial({ color: event.color || "#fff" }),
+      new THREE.BoxGeometry(0.1, 0.1, 1),
+      new THREE.MeshBasicMaterial({ color: event.color || "#fff", transparent: true, opacity: 0.9 }),
     );
     mesh.scale.set(1, 1, length);
-    mesh.position.set(
-      (event.x1 + event.x2) / 2,
-      (event.y1 + event.y2) / 2,
-      (event.z1 + event.z2) / 2,
-    );
+    mesh.position.set(midX, midY, midZ);
     mesh.lookAt(event.x2, event.y2, event.z2);
     fxGroup.add(mesh);
-    tracers.push({ mesh, life: 0.07 });
+    tracers.push({ mesh, life: 0.12 });
+    if (quality === "high") {
+      const core = new THREE.Mesh(
+        new THREE.BoxGeometry(0.035, 0.035, 1),
+        new THREE.MeshBasicMaterial({ color: "#ffffff" }),
+      );
+      core.scale.set(1, 1, length);
+      core.position.copy(mesh.position);
+      core.quaternion.copy(mesh.quaternion);
+      fxGroup.add(core);
+      tracers.push({ mesh: core, life: 0.08 });
+    }
   }
 
   function stepFx(dt) {
@@ -605,10 +716,47 @@ export function createRenderer(canvas) {
         tracers.splice(i, 1);
       }
     }
+    for (let i = flashes.length - 1; i >= 0; i -= 1) {
+      const flash = flashes[i];
+      flash.life -= dt;
+      const scale = Math.max(0.2, (flash.life / flash.max) * 1.6);
+      flash.mesh.scale.setScalar(scale);
+      if (flash.life <= 0) {
+        fxGroup.remove(flash.mesh);
+        flashes.splice(i, 1);
+      }
+    }
+    for (let i = rings.length - 1; i >= 0; i -= 1) {
+      const ring = rings[i];
+      ring.life -= dt;
+      const grow = 1 + (1 - ring.life / ring.max) * 2.4;
+      ring.mesh.scale.setScalar(grow);
+      ring.mesh.material.opacity = Math.max(0, ring.life / ring.max);
+      if (ring.life <= 0) {
+        fxGroup.remove(ring.mesh);
+        rings.splice(i, 1);
+      }
+    }
+    for (let i = speedLines.length - 1; i >= 0; i -= 1) {
+      const line = speedLines[i];
+      line.life -= dt;
+      line.mesh.position.x += line.vx * dt;
+      line.mesh.position.z += line.vz * dt;
+      line.mesh.material.opacity = Math.max(0, line.life / line.max) * 0.85;
+      if (line.life <= 0) {
+        fxGroup.remove(line.mesh);
+        speedLines.splice(i, 1);
+      }
+    }
   }
 
   function addTrauma(amount) {
     trauma = clamp(trauma + amount, 0, 1);
+  }
+
+  function clearFxList(list) {
+    for (const item of list) fxGroup.remove(item.mesh);
+    list.length = 0;
   }
 
   function clearActors() {
@@ -616,7 +764,14 @@ export function createRenderer(canvas) {
     fighters.clear();
     for (const mesh of shots.values()) actorGroup.remove(mesh);
     shots.clear();
+    clearFxList(particles);
+    clearFxList(ghosts);
+    clearFxList(tracers);
+    clearFxList(flashes);
+    clearFxList(rings);
+    clearFxList(speedLines);
     trauma = 0;
+    fovKick = 0;
   }
 
   resize();
@@ -632,6 +787,12 @@ export function createRenderer(canvas) {
     clearActors,
     setShake(value) {
       shakeScale = value;
+    },
+    setQuality(next) {
+      quality = next === "low" || next === "medium" ? next : "high";
+      const cap = quality === "low" ? 1 : quality === "medium" ? 1.25 : 1.75;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cap));
+      resize();
     },
   };
 }

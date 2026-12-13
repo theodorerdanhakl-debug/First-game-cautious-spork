@@ -85,6 +85,71 @@ const before = hidden.health;
 blocked.update(1 / 60, { ...idle, shootEdge: true });
 assert(hidden.health === before, "a crate between the muzzle and the target blocks the shot");
 
+const dashMatch = createMatch({
+  countdown: 0,
+  arena,
+  rng: () => 0.2,
+  roster: [
+    { id: "me", name: "Me", isLocal: true, isBot: false, characterId: "pip", weaponId: "pop-pistol" },
+    { id: "them", name: "Them", isLocal: false, isBot: false, characterId: "pip", weaponId: "pop-pistol" },
+  ],
+});
+const dasher = dashMatch.state.players[0];
+const watcher = dashMatch.state.players[1];
+dasher.x = 4;
+dasher.z = 0;
+dasher.yaw = 0;
+dasher.pitch = 0;
+dasher.dashCd = 0;
+dasher.invuln = 0;
+watcher.x = 4;
+watcher.z = -8;
+watcher.yaw = Math.PI;
+watcher.pitch = 0;
+watcher.invuln = 0;
+dashMatch.update(1 / 60, { ...idle, dashEdge: true });
+assert(dasher.dashing > 0 && dasher.invuln > 0.08, "dash is a brief invincible burst");
+assert(Math.hypot(dasher.vx, dasher.vz) > 12, "dash is a speed burst");
+assert(dasher.vy > 0 || dasher.y > 0, "dash hops");
+watcher.isLocal = true;
+dasher.isLocal = false;
+const during = dasher.health;
+dashMatch.update(1 / 60, { ...idle, shootEdge: true });
+assert(dasher.health === during, "dash invincibility ignores the shot");
+dasher.invuln = 0;
+watcher.fireCd = 0;
+watcher.yaw = Math.PI;
+watcher.pitch = 0;
+watcher.recoilPitch = 0;
+watcher.recoilYaw = 0;
+dashMatch.update(1 / 60, { ...idle, shootEdge: true });
+assert(dasher.health < during, "the same lane hits once dash invincibility ends");
+
+const run = createMatch({
+  countdown: 0,
+  arena,
+  rng: () => 0.5,
+  roster: [
+    { id: "me", name: "Me", isLocal: true, isBot: false, characterId: "pip", weaponId: "pop-pistol" },
+  ],
+});
+const runner = run.state.players[0];
+runner.x = 4;
+runner.z = 4;
+runner.yaw = 0;
+for (let i = 0; i < 20; i += 1) run.update(1 / 60, { ...idle, moveZ: 1 });
+const fast = Math.hypot(runner.vx, runner.vz);
+assert(fast > 6.5, `acceleration reaches a run (${fast})`);
+run.update(0.08, idle);
+const coast = Math.hypot(runner.vx, runner.vz);
+assert(coast > 2 && coast < fast - 0.4, `friction eases the stop (${coast} from ${fast})`);
+for (let i = 0; i < 40; i += 1) run.update(1 / 60, idle);
+assert(Math.hypot(runner.vx, runner.vz) < 0.25, "friction settles to a stop");
+
+const tuned = normalizeSave({ settings: { quality: "nope" } });
+assert(tuned.settings.quality === "high", "unknown graphics quality falls back to high");
+assert(normalizeSave({ settings: { quality: "low" } }).settings.quality === "low", "low graphics quality is kept");
+
 const duel = createMatch({
   countdown: 0,
   killLimit: 2,

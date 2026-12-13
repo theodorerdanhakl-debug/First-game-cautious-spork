@@ -23,7 +23,7 @@ There is no npm install and no build step.
 | Reload | R | Reload button |
 | Pause | Esc or the Pause button | Pause button |
 
-Dash is a short burst with a cooldown and a ghost trail. It does not grant invincibility.
+Dash is a short hop with a ghost trail, speed lines, a camera kick, and a brief moment of invincibility. The weapon card shows DASH when it is ready and the remaining cooldown while it refills.
 
 Matches are free-for-all on Candy Yard: first to 12 pops, or highest score when the 3 minute timer ends. Empty lobby slots are filled with bots. You start with Pip and the Pop Pistol, plus 100 Popcoins.
 
@@ -37,7 +37,9 @@ Matches are free-for-all on Candy Yard: first to 12 pops, or highest score when 
 | Zap Repeater | Hold to spray; the crosshair blooms |
 | Party Popper | Straight-ish rocket with a big splash |
 
-Headshots count on hitscan weapons. Shots are confirmed from the muzzle, so a wall between you and the crosshair blocks the hit.
+Headshots count on hitscan weapons. The crosshair picks the target, and a wall between the muzzle and that point still blocks the shot. Each blaster has its own recoil kick. The crosshair spreads when you fire and pops when you hit or pop someone.
+
+The lobby Settings screen saves look sensitivity, sound volume, screen shake, and graphics quality (Low, Medium, High) in `localStorage`.
 
 ## Gacha
 

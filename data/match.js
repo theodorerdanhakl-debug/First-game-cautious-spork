@@ -5,6 +5,7 @@ export const MATCH = {
   killLimit: 12,
   respawn: 2.6,
   spawnInvuln: 1.2,
+  dashInvuln: 0.14,
   countdown: 3,
   defaultBots: 5,
   minBots: 1,
