@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "Popshot Arena is a static site. There is no install step and no build step."
+}
