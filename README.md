@@ -65,7 +65,7 @@ data/               weapons, fighters, banners, arena, match rules
 assets/             local Three.js build, fonts, favicon
 ```
 
-Three.js r187 is vendored as `assets/three.module.js` and `assets/three.core.js` (MIT). Lilita One and Nunito are under `assets/fonts/` (SIL Open Font License).
+Three.js r187 is vendored as `assets/three.module.js` and `assets/three.core.js` (MIT). Lilita One and Nunito are under `assets/fonts/` (SIL Open Font License). `wrangler.jsonc` points Cloudflare Workers Builds at this folder so the static site can deploy with no build step.
 
 ## Adding content
 
