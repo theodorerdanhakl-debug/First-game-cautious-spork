@@ -3,8 +3,8 @@
  * this file only draws DOM and reports button presses.
  */
 import { BANNERS, RARITY_LABEL, getBanner } from "../data/banners.js";
-import { CHARACTERS, getCharacter } from "../data/characters.js";
-import { WEAPONS, getWeapon } from "../data/weapons.js";
+import { CHARACTERS, characterStats, getCharacter } from "../data/characters.js";
+import { WEAPONS, getWeapon, weaponStats } from "../data/weapons.js";
 import { DIFFICULTIES, MATCH } from "../data/match.js";
 import { performPull, freeRollsLeft, effectiveRates, getPity, catalog } from "./gacha.js";
 import { placeLabel } from "./rewards.js";
@@ -19,6 +19,7 @@ export function createUI(deps) {
   const screens = new Map();
   let gachaTimers = [];
   let resetArmed = false;
+  let editingWeapon = "primary";
   const killRows = [];
 
   const toast = el("div", "toast");
@@ -37,6 +38,7 @@ export function createUI(deps) {
   buildBrowser();
   buildRoom();
   buildGacha();
+  buildLoadout();
   buildCollection();
   buildSettings();
 
@@ -45,6 +47,7 @@ export function createUI(deps) {
     screenRoot.classList.toggle("hidden", !screens.has(name));
     if (name === "gacha") refreshGacha();
     if (name === "collection") refreshCollection();
+    if (name === "loadout") refreshLoadout();
     if (name === "bots") refreshBots();
     if (name === "settings") refreshSettings();
     if (name === "browser") deps.network && renderBrowser(network.listPublicRooms());
@@ -139,14 +142,21 @@ export function createUI(deps) {
       audio.play("ui");
       show("gacha");
     });
+    const loadout = el("button", "teaser teaser-loadout");
+    loadout.type = "button";
+    loadout.append(el("div", "kicker", "Loadout"), el("div", "teaser-title", "Fighter and two blasters"), el("p", null, "Equip who you bring into the yard."));
+    loadout.addEventListener("click", () => {
+      audio.play("ui");
+      show("loadout");
+    });
     const collection = el("button", "teaser teaser-collection");
     collection.type = "button";
-    collection.append(el("div", "kicker", "Locker"), el("div", "teaser-title", "Your collection"), el("p", null, "Everything you own is saved on this device."));
+    collection.append(el("div", "kicker", "Locker"), el("div", "teaser-title", "Your collection"), el("p", null, "Rarity, ownership, and the numbers."));
     collection.addEventListener("click", () => {
       audio.play("ui");
       show("collection");
     });
-    side.append(crate, collection);
+    side.append(crate, loadout, collection);
 
     const foot = el("footer", "lobby-foot", "Version 1  ·  Candy Yard");
     screen.append(bar, grid, side, foot);
@@ -167,18 +177,10 @@ export function createUI(deps) {
 
   function buildBots() {
     const screen = el("section", "screen");
-    const panel = el("div", "panel panel-wide");
+    const panel = el("div", "panel");
     panel.append(panelHeader("Play vs Bots", "lobby"));
-    const layout = el("div", "setup-grid");
-    const fighters = el("div", "picker");
-    fighters.append(el("h3", null, "Fighter"));
-    const fighterRow = el("div", "picker-row");
-    fighters.append(fighterRow);
-    const weapons = el("div", "picker");
-    weapons.append(el("h3", null, "Blaster"));
-    const weaponRow = el("div", "picker-row");
-    weapons.append(weaponRow);
-    const options = el("div", "setup-options");
+    const summary = el("div", "loadout-summary");
+    const change = button("Change loadout", "", () => show("loadout"));
     const botsLabel = el("label", "slider-label");
     botsLabel.append(el("span", null, "Bots"), el("strong", "bots-count", String(save.settings.bots)));
     const bots = el("input", "slider");
@@ -209,55 +211,113 @@ export function createUI(deps) {
       deps.onPlayBots({
         characterId: save.settings.characterId,
         weaponId: save.settings.weaponId,
+        weaponId2: save.settings.weaponId2,
         bots: save.settings.bots,
         difficulty: save.settings.difficulty,
       });
     });
-    options.append(botsLabel, bots, diffLabel, diff, start);
-    layout.append(fighters, weapons, options);
-    panel.append(layout);
+    panel.append(summary, change, botsLabel, bots, diffLabel, diff, start);
     screen.append(panel);
     screenRoot.append(screen);
     screens.set("bots", screen);
-    screen._rows = { fighterRow, weaponRow, diff };
+    screen._rows = { summary, diff };
   }
 
   function refreshBots() {
     const screen = screens.get("bots");
-    const { fighterRow, weaponRow, diff } = screen._rows;
+    const { summary, diff } = screen._rows;
+    const character = getCharacter(save.settings.characterId);
+    const primary = getWeapon(save.settings.weaponId);
+    const secondId = save.settings.weaponId2;
+    const same = !secondId || secondId === primary.id;
+    const second = getWeapon(secondId);
+    summary.replaceChildren(
+      el("h3", null, "Your loadout"),
+      el("p", null, `${character.name} · ${character.perk?.name || "Fighter"}`),
+      el("p", null, same ? primary.name : `${primary.name}  +  ${second.name}`),
+    );
+    for (const node of diff.children) node.classList.toggle("on", node.dataset.id === save.settings.difficulty);
+  }
+
+  function buildLoadout() {
+    const screen = el("section", "screen");
+    const panel = el("div", "panel panel-wide");
+    panel.append(panelHeader("Loadout", "lobby"));
+    panel.append(el("p", "hint", "One fighter, two blasters. In a match, press 1, 2, or Q to swap. Touch uses Swap."));
+    const layout = el("div", "loadout-grid");
+    const fighters = el("div", "picker");
+    fighters.append(el("h3", null, "Fighter"));
+    const fighterRow = el("div", "picker-grid");
+    fighters.append(fighterRow);
+    const weapons = el("div", "picker");
+    const slotSeg = el("div", "segment");
+    for (const entry of [{ id: "primary", label: "Primary" }, { id: "secondary", label: "Secondary" }]) {
+      const chip = el("button", "seg", entry.label);
+      chip.type = "button";
+      chip.dataset.id = entry.id;
+      chip.addEventListener("click", () => {
+        audio.play("ui");
+        editingWeapon = entry.id;
+        refreshLoadout();
+      });
+      slotSeg.append(chip);
+    }
+    weapons.append(el("h3", null, "Blasters"), slotSeg);
+    const weaponRow = el("div", "picker-grid");
+    weapons.append(weaponRow);
+    layout.append(fighters, weapons);
+    panel.append(layout);
+    screen.append(panel);
+    screenRoot.append(screen);
+    screens.set("loadout", screen);
+    screen._rows = { fighterRow, weaponRow, slotSeg };
+  }
+
+  function refreshLoadout() {
+    const screen = screens.get("loadout");
+    const { fighterRow, weaponRow, slotSeg } = screen._rows;
     fighterRow.replaceChildren(...CHARACTERS.map((character) => selectCard({
       item: character,
       owned: save.ownedCharacters.includes(character.id),
       selected: save.settings.characterId === character.id,
       kind: "Fighter",
+      detail: characterStats(character),
       onPick: () => {
         save.settings.characterId = character.id;
         deps.persist();
-        refreshBots();
+        refreshLoadout();
       },
     })));
+    const activeId = editingWeapon === "secondary" ? save.settings.weaponId2 : save.settings.weaponId;
     weaponRow.replaceChildren(...WEAPONS.map((weapon) => selectCard({
       item: weapon,
       owned: save.ownedWeapons.includes(weapon.id),
-      selected: save.settings.weaponId === weapon.id,
+      selected: activeId === weapon.id,
       kind: "Blaster",
-      onPick: () => {
-        save.settings.weaponId = weapon.id;
-        deps.persist();
-        refreshBots();
-      },
+      detail: weaponStats(weapon),
+      onPick: () => assignWeapon(weapon.id),
     })));
-    for (const node of diff.children) node.classList.toggle("on", node.dataset.id === save.settings.difficulty);
+    for (const node of slotSeg.children) node.classList.toggle("on", node.dataset.id === editingWeapon);
   }
 
-  function selectCard({ item, owned, selected, kind, onPick }) {
-    const card = el("button", `pick ${owned ? "" : "locked"} ${selected ? "selected" : ""}`.trim());
+  function assignWeapon(id) {
+    const key = editingWeapon === "secondary" ? "weaponId2" : "weaponId";
+    const otherKey = editingWeapon === "secondary" ? "weaponId" : "weaponId2";
+    if (save.settings[otherKey] === id) save.settings[otherKey] = save.settings[key];
+    save.settings[key] = id;
+    if (!save.settings.weaponId2) save.settings.weaponId2 = save.settings.weaponId;
+    deps.persist();
+    refreshLoadout();
+  }
+
+  function selectCard({ item, owned, selected, kind, detail, onPick }) {
+    const card = el("button", `pick ${owned ? "" : "locked"} ${selected ? "selected" : ""} rarity-${item.rarity}`.trim());
     card.type = "button";
     card.append(
       el("span", `swatch rarity-${item.rarity}`),
       el("strong", null, item.name),
       el("em", null, RARITY_LABEL[item.rarity]),
-      el("small", null, owned ? item.tagline : `Find this ${kind.toLowerCase()} in the Party Crate`),
+      el("small", null, owned ? (detail || item.tagline) : `Find this ${kind.toLowerCase()} in the Party Crate`),
     );
     card.querySelector(".swatch").style.background = item.color || item.colors.body;
     card.addEventListener("click", () => {
@@ -623,6 +683,7 @@ export function createUI(deps) {
     const screen = el("section", "screen");
     const panel = el("div", "panel panel-wide");
     panel.append(panelHeader("Collection", "lobby"));
+    panel.append(el("p", "hint", "Owned cards are bright. Crate cards stay tinted by rarity and say In the crate."));
     const fighters = el("div", "locker");
     const weapons = el("div", "locker");
     panel.append(el("h3", null, "Fighters"), fighters, el("h3", null, "Blasters"), weapons);
@@ -642,20 +703,17 @@ export function createUI(deps) {
     const card = el("article", `locker-card ${owned ? "owned" : "locked"} rarity-${item.rarity}`);
     const swatch = el("div", "swatch");
     swatch.style.background = item.color || item.colors.body;
+    const meta = el("div", "card-meta");
+    meta.append(el("em", null, RARITY_LABEL[item.rarity]), el("span", owned ? "own-flag" : "own-flag crate", owned ? "Owned" : "In the crate"));
+    const stats = kind === "Fighter" ? characterStats(item) : weaponStats(item);
+    const blurb = kind === "Fighter" && item.perk ? item.perk.blurb : item.tagline;
     card.append(
       swatch,
       el("strong", null, item.name),
-      el("em", null, RARITY_LABEL[item.rarity]),
-      el("p", null, owned ? item.tagline : `${kind} · still in the crate`),
+      meta,
+      el("p", null, owned ? blurb : `${kind} · ${blurb}`),
+      el("small", null, stats),
     );
-    if (kind === "Fighter" && owned) {
-      const stats = getCharacter(item.id);
-      card.append(el("small", null, `${stats.health} hp · speed ${stats.speed.toFixed(1)}`));
-    }
-    if (kind === "Blaster" && owned) {
-      const stats = getWeapon(item.id);
-      card.append(el("small", null, `${stats.fireMode} · ${stats.kind === "projectile" ? "lobbed" : "hitscan"}`));
-    }
     return card;
   }
 
@@ -802,6 +860,17 @@ export function createUI(deps) {
     cross.append(el("span"));
     const marker = el("div", "hitmarker");
     const weapon = el("div", "weapon-card");
+    const slots = el("div", "weapon-slots");
+    const slotBtns = [0, 1].map((index) => {
+      const chip = el("button", "slot-chip", "");
+      chip.type = "button";
+      chip.addEventListener("click", (event) => {
+        event.preventDefault();
+        if (deps.onSlot) deps.onSlot(index);
+      });
+      slots.append(chip);
+      return chip;
+    });
     const weaponName = el("div", "weapon-name", "Pop Pistol");
     const ammo = el("div", "ammo", "12 / 12");
     const reload = el("div", "meter");
@@ -811,7 +880,7 @@ export function createUI(deps) {
     const dashFill = el("div");
     const dashLabel = el("span", "dash-label", "DASH");
     dash.append(dashLabel, dashFill);
-    weapon.append(weaponName, ammo, reload, dash);
+    weapon.append(slots, weaponName, ammo, reload, dash);
     const countdown = el("div", "countdown-banner hidden");
     const streak = el("div", "streak-banner hidden");
     const respawn = el("div", "respawn-banner hidden");
@@ -829,7 +898,9 @@ export function createUI(deps) {
     dashBtn.type = "button";
     const reloadBtn = el("button", "touch-btn reload-btn", "Reload");
     reloadBtn.type = "button";
-    touch.append(stick, fire, dashBtn, reloadBtn);
+    const swapBtn = el("button", "touch-btn swap-btn", "Swap");
+    swapBtn.type = "button";
+    touch.append(stick, fire, dashBtn, reloadBtn, swapBtn);
     rootNode.append(top, score, feed, cross, marker, weapon, countdown, streak, respawn, aim, look, touch);
     return {
       root: rootNode,
@@ -844,6 +915,7 @@ export function createUI(deps) {
       cross,
       marker,
       weaponName,
+      slotBtns,
       ammo,
       reload,
       reloadFill,
@@ -860,6 +932,7 @@ export function createUI(deps) {
       fire,
       dashBtn,
       reloadBtn,
+      swapBtn,
     };
   }
 
@@ -867,7 +940,7 @@ export function createUI(deps) {
     const rootNode = el("div", "overlay hidden");
     const card = el("div", "panel pause-card");
     card.append(el("h2", null, "Paused"));
-    card.append(el("p", null, "WASD move · mouse aim · click shoot · Shift or right click dash · R reload"));
+    card.append(el("p", null, "WASD move · mouse aim · click shoot · Shift or right click dash · R reload · 1 2 or Q swap blasters"));
     card.append(button("Resume", "btn-xl", () => deps.onResume()));
     card.append(button("Quit to lobby", "btn-ghost", () => deps.onQuit()));
     rootNode.append(card);
@@ -907,16 +980,49 @@ export function createUI(deps) {
     const seconds = Math.max(0, Math.ceil(state.timeLeft));
     hud.timer.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
     hud.objective.textContent = state.phase === "ended" ? "Match over" : `First to ${state.killLimit}`;
+    hud.slotBtns.forEach((chip, index) => {
+      const slot = local.slots && local.slots[index];
+      chip.hidden = !slot;
+      if (!slot) return;
+      chip.textContent = `${index + 1}  ${getWeapon(slot.weaponId).name}`;
+      chip.classList.toggle("on", local.slot === index);
+    });
     hud.weaponName.textContent = weapon.name;
-    hud.ammo.textContent = local.reloadIn > 0 ? "Reloading" : `${local.ammo} / ${weapon.magazine}`;
-    hud.reload.classList.toggle("on", local.reloadIn > 0);
-    hud.reloadFill.style.width = local.reloadIn > 0 ? `${(1 - local.reloadIn / (local.reloadMax || weapon.reload)) * 100}%` : "0%";
-    const dashReady = local.alive && local.dashCd <= 0 && local.dashing <= 0;
-    const dashPct = local.dashCd <= 0 ? 1 : 1 - local.dashCd / (local.dashMax || 2.4);
+    hud.reload.classList.remove("on", "heat", "charge");
+    if (local.overheatIn > 0) {
+      hud.ammo.textContent = "Overheated";
+      hud.reload.classList.add("on", "heat");
+      hud.reloadFill.style.width = `${(1 - local.overheatIn / (local.overheatMax || weapon.overheatTime || 1)) * 100}%`;
+    } else if (weapon.overheat) {
+      hud.ammo.textContent = `Heat ${Math.round(local.heat || 0)}`;
+      if ((local.heat || 0) > 1) hud.reload.classList.add("on", "heat");
+      hud.reloadFill.style.width = `${((local.heat || 0) / (weapon.heatMax || 100)) * 100}%`;
+    } else if ((local.charge || 0) > 0.03) {
+      hud.ammo.textContent = "Charging";
+      hud.reload.classList.add("on", "charge");
+      hud.reloadFill.style.width = `${(local.charge / (weapon.chargeTime || 1)) * 100}%`;
+    } else if (local.reloadIn > 0) {
+      hud.ammo.textContent = "Reloading";
+      hud.reload.classList.add("on");
+      hud.reloadFill.style.width = `${(1 - local.reloadIn / (local.reloadMax || weapon.reload || 1)) * 100}%`;
+    } else {
+      hud.ammo.textContent = `${local.ammo} / ${weapon.magazine}`;
+      hud.reloadFill.style.width = "0%";
+    }
+    const character = getCharacter(local.characterId);
+    const dashName = character.dash?.label || "DASH";
+    const multi = (local.dashChargesMax || 1) > 1;
+    const dashReady = multi
+      ? local.alive && local.dashCharges > 0 && (local.dashLock || 0) <= 0 && local.dashing <= 0
+      : local.alive && local.dashCd <= 0 && local.dashing <= 0;
+    let dashPct = 1;
+    if (multi && local.dashCharges <= 0) dashPct = 1 - local.dashCd / (local.dashMax || character.dashCooldown || 2.4);
+    else if (multi) dashPct = local.dashCharges / local.dashChargesMax;
+    else if (local.dashCd > 0) dashPct = 1 - local.dashCd / (local.dashMax || character.dashCooldown || 2.4);
     hud.dashFill.style.width = `${Math.max(0, dashPct) * 100}%`;
     hud.dash.classList.toggle("ready", dashReady);
     hud.dash.classList.toggle("active", local.dashing > 0);
-    hud.dashLabel.textContent = local.dashing > 0 ? "ZIP" : dashReady ? "DASH" : local.dashCd.toFixed(1);
+    hud.dashLabel.textContent = local.dashing > 0 ? "ZIP" : dashReady ? (multi ? `${dashName} ${local.dashCharges}` : dashName) : local.dashCd.toFixed(1);
     const spread = (weapon.spread || 0) + (local.bloom || 0);
     hud.cross.style.setProperty("--spread", `${22 + spread * 460}px`);
     hud.cross.classList.toggle("hidden", !local.alive || state.phase !== "playing");
@@ -1113,6 +1219,7 @@ export function createUI(deps) {
       fire: hud.fire,
       dash: hud.dashBtn,
       reload: hud.reloadBtn,
+      swap: hud.swapBtn,
     },
   };
 }

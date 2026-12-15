@@ -345,18 +345,28 @@ export function createRenderer(canvas) {
       piece.rotation.x = Math.PI / 2;
       return piece;
     };
-    if (id === "confetti-cannon") {
+    const model = def.model || "pistol";
+    if (model === "cannon" || model === "charge") {
       add(new THREE.BoxGeometry(0.18, 0.16, 0.72), toon(color), 0, 0, 0.16);
       add(new THREE.BoxGeometry(0.28, 0.12, 0.18), toon("#fffaf0"), 0, 0.02, 0.5);
-    } else if (id === "gumball-lobber") {
+    } else if (model === "lobber" || model === "mortar" || model === "grenade") {
       aimBarrel(add(new THREE.CylinderGeometry(0.09, 0.11, 0.48, 8), toon("#1b1230"), 0, 0, 0.12));
-      add(new THREE.SphereGeometry(0.2, 12, 10), toon(color), 0, 0.16, -0.05);
-    } else if (id === "zap-repeater") {
-      add(new THREE.BoxGeometry(0.12, 0.14, 0.62), toon(color), 0, 0, 0.12);
+      add(new THREE.SphereGeometry(model === "grenade" ? 0.16 : 0.2, 12, 10), toon(color), 0, 0.16, -0.05);
+    } else if (model === "repeater" || model === "smg" || model === "burst") {
+      add(new THREE.BoxGeometry(0.12, 0.14, model === "smg" ? 0.48 : 0.62), toon(color), 0, 0, 0.12);
       add(new THREE.BoxGeometry(0.08, 0.08, 0.34), toon("#fffaf0"), 0.1, 0.08, 0.2);
-    } else if (id === "party-popper") {
+    } else if (model === "sniper") {
+      add(new THREE.BoxGeometry(0.08, 0.08, 0.92), toon(color), 0, 0.04, 0.28);
+      add(new THREE.BoxGeometry(0.1, 0.12, 0.22), toon("#1b1230"), 0, -0.02, -0.05);
+    } else if (model === "rocket") {
       aimBarrel(add(new THREE.CylinderGeometry(0.08, 0.12, 0.58, 8), toon(color), 0, 0, 0.12));
       aimBarrel(add(new THREE.ConeGeometry(0.16, 0.24, 8), toon("#FFE14A"), 0, 0, 0.48));
+    } else if (model === "disc") {
+      const disc = add(new THREE.CylinderGeometry(0.22, 0.22, 0.06, 12), toon(color), 0, 0, 0.2);
+      disc.rotation.x = Math.PI / 2;
+    } else if (model === "fan") {
+      add(new THREE.BoxGeometry(0.34, 0.08, 0.16), toon(color), 0, 0, 0.22);
+      add(new THREE.BoxGeometry(0.1, 0.14, 0.28), toon("#1b1230"), 0, 0, 0.02);
     } else {
       add(new THREE.BoxGeometry(0.12, 0.16, 0.42), toon(color), 0, 0, 0.08);
       add(new THREE.BoxGeometry(0.07, 0.07, 0.28), toon("#1b1230"), 0, 0.08, 0.28);
@@ -445,20 +455,28 @@ export function createRenderer(canvas) {
       liveShots.add(projectile.id);
       let mesh = shots.get(projectile.id);
       if (!mesh) {
-        const geo = projectile.weaponId === "party-popper"
-          ? new THREE.ConeGeometry(0.18, 0.42, 8)
-          : new THREE.SphereGeometry(projectile.radius || 0.26, 12, 10);
+        const style = projectile.style || "blob";
+        let geo;
+        if (style === "rocket") geo = new THREE.ConeGeometry(0.18, 0.42, 8);
+        else if (style === "disc") geo = new THREE.CylinderGeometry(projectile.radius || 0.3, projectile.radius || 0.3, 0.08, 12);
+        else if (style === "bolt") geo = new THREE.BoxGeometry(0.12, 0.12, 0.42);
+        else geo = new THREE.SphereGeometry(projectile.radius || 0.26, 12, 10);
         mesh = outlined(geo, toon(projectile.color || "#fff"), 1.12);
-        if (projectile.weaponId === "party-popper") mesh.rotation.x = Math.PI / 2;
+        mesh.userData.style = style;
+        if (style === "rocket") mesh.rotation.x = Math.PI / 2;
         shots.set(projectile.id, mesh);
         actorGroup.add(mesh);
       }
       mesh.position.set(projectile.x, projectile.y, projectile.z);
-      if (projectile.weaponId !== "party-popper") {
+      const style = mesh.userData.style;
+      if (style === "rocket" || style === "bolt") {
+        mesh.lookAt(projectile.x + projectile.vx, projectile.y + projectile.vy, projectile.z + projectile.vz);
+      } else if (style === "disc") {
+        mesh.rotation.x = Math.PI / 2;
+        mesh.rotation.y += dt * 14;
+      } else {
         mesh.rotation.x += dt * 6;
         mesh.rotation.y += dt * 4;
-      } else {
-        mesh.lookAt(projectile.x + projectile.vx, projectile.y + projectile.vy, projectile.z + projectile.vz);
       }
     }
     for (const [id, mesh] of shots) {
@@ -476,8 +494,7 @@ export function createRenderer(canvas) {
         burst(event.x, event.y, event.z, event.headshot ? "#FFE14A" : "#ffffff", event.headshot ? 14 : 9, 5.2, 0.09, 0.38);
         spawnRing(event.x, event.y, event.z, event.headshot ? "#FFE14A" : "#ffffff");
       } else if (event.type === "spark") {
-        burst(event.x, event.y, event.z, event.color || "#FFE14A", event.hit ? 10 : 7, 3.6, 0.07, 0.32);
-        spawnRing(event.x, event.y, event.z, event.hit ? "#fff6c8" : "#ffe1a8");
+        paintSpark(event);
       } else if (event.type === "explode") {
         burst(event.x, event.y, event.z, event.color || "#C77DFF", 22, 7.5, 0.14, 0.55);
         burst(event.x, event.y + 0.2, event.z, "#FFE14A", 12, 5.5, 0.1, 0.42);
@@ -566,6 +583,25 @@ export function createRenderer(canvas) {
   function fxCount(count) {
     const scale = quality === "low" ? 0.4 : quality === "medium" ? 0.7 : 1;
     return Math.max(1, Math.round(count * scale));
+  }
+
+  function paintSpark(event) {
+    const fx = event.fx || "spark";
+    if (fx === "confetti") {
+      burst(event.x, event.y, event.z, event.color || "#FF5D8F", 12, 4.4, 0.08, 0.4);
+      burst(event.x, event.y, event.z, "#FFE14A", 8, 3.2, 0.06, 0.34);
+    } else if (fx === "goo") {
+      burst(event.x, event.y, event.z, event.color || "#3DDC97", 8, 2.6, 0.12, 0.46);
+    } else if (fx === "zap") {
+      burst(event.x, event.y, event.z, "#E7F8FF", 7, 6.2, 0.05, 0.22);
+    } else if (fx === "star") {
+      burst(event.x, event.y, event.z, "#FFE14A", 10, 5, 0.07, 0.34);
+    } else if (fx === "boom") {
+      burst(event.x, event.y, event.z, event.color || "#C77DFF", 14, 5.5, 0.1, 0.4);
+    } else {
+      burst(event.x, event.y, event.z, event.color || "#FFE14A", event.hit ? 10 : 7, 3.6, 0.07, 0.32);
+    }
+    spawnRing(event.x, event.y, event.z, event.hit ? "#fff6c8" : event.color || "#ffe1a8");
   }
 
   function burst(x, y, z, color, count, speed, size, life) {

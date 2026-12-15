@@ -9,6 +9,8 @@ import { aimVector, rayCapsule, resolveCircle } from "../js/math.js";
 import { MockNetwork } from "../js/network.js";
 import { normalizeSave, defaultSave } from "../js/storage.js";
 import { getArena } from "../data/arenas.js";
+import { CHARACTERS } from "../data/characters.js";
+import { WEAPONS } from "../data/weapons.js";
 import { snapshotMatch } from "../js/state.js";
 
 let failed = 0;
@@ -217,6 +219,229 @@ const started = net.startMatch();
 assert(started.ok && sawStart, "host start emits matchStart");
 net.sendPlayerState({ id: "me", x: 1, y: 0, z: 2 });
 net.dispose();
+
+const rarities = new Set(WEAPONS.map((weapon) => weapon.rarity));
+assert(WEAPONS.length >= 12, `catalog has 12 or more blasters (${WEAPONS.length})`);
+assert(["common", "rare", "epic", "legendary"].every((rarity) => rarities.has(rarity)), "blasters cover every rarity");
+assert(WEAPONS.some((weapon) => (weapon.pellets || 1) > 1 && weapon.kind === "hitscan"), "a shotgun is in the catalog");
+assert(WEAPONS.some((weapon) => weapon.fireMode === "burst"), "a burst rifle is in the catalog");
+assert(WEAPONS.some((weapon) => weapon.fireMode === "charge"), "a charge cannon is in the catalog");
+assert(WEAPONS.some((weapon) => (weapon.bounces || 0) >= 3), "bouncing grenades are in the catalog");
+assert(WEAPONS.some((weapon) => weapon.kind === "boomerang"), "a boomerang is in the catalog");
+assert(WEAPONS.some((weapon) => weapon.overheat), "an overheating SMG is in the catalog");
+assert(WEAPONS.some((weapon) => (weapon.range || 0) >= 60), "a sniper is in the catalog");
+assert(CHARACTERS.length >= 6, `catalog has 6 or more fighters (${CHARACTERS.length})`);
+assert(CHARACTERS.every((character) => character.perk || character.dash), "every fighter has a perk or a dash");
+
+const duo = createMatch({
+  countdown: 0,
+  arena,
+  rng: () => 0.4,
+  roster: [
+    { id: "me", name: "Me", isLocal: true, isBot: false, characterId: "pip", weaponId: "pop-pistol", weaponId2: "confetti-cannon" },
+    { id: "them", name: "Them", isLocal: false, isBot: false, characterId: "pip", weaponId: "pop-pistol" },
+  ],
+});
+const swapper = duo.state.players[0];
+duo.update(1 / 60, { ...idle, slot: 1 });
+assert(swapper.weaponId === "confetti-cannon" && swapper.ammo === 5, "slot 2 equips the second blaster");
+assert(swapper.slots[0].ammo === 12, "the holstered pistol keeps its magazine");
+
+const burst = createMatch({
+  countdown: 0,
+  arena,
+  rng: () => 0.5,
+  roster: [{ id: "me", name: "Me", isLocal: true, isBot: false, characterId: "pip", weaponId: "bubble-burst" }],
+});
+const burster = burst.state.players[0];
+burster.x = 4;
+burster.z = 4;
+burst.update(1 / 60, { ...idle, shootEdge: true });
+for (let i = 0; i < 20; i += 1) burst.update(1 / 60, idle);
+assert(burster.ammo === 15, `burst spends three rounds (${burster.ammo})`);
+
+const hose = createMatch({
+  countdown: 0,
+  arena,
+  rng: () => 0.5,
+  roster: [{ id: "me", name: "Me", isLocal: true, isBot: false, characterId: "pip", weaponId: "sprinkle-smg" }],
+});
+const sprayer = hose.state.players[0];
+for (let i = 0; i < 50; i += 1) hose.update(0.05, { ...idle, shootHeld: true });
+assert(sprayer.overheatIn > 0, "the SMG overheats if you hold it");
+
+const charger = createMatch({
+  countdown: 0,
+  arena,
+  rng: () => 0.5,
+  roster: [{ id: "me", name: "Me", isLocal: true, isBot: false, characterId: "pip", weaponId: "charge-cannon" }],
+});
+const cannon = charger.state.players[0];
+cannon.x = 4;
+cannon.z = 16;
+cannon.yaw = 0;
+cannon.pitch = 0.15;
+for (let i = 0; i < 2; i += 1) charger.update(0.05, { ...idle, shootHeld: true });
+charger.update(0.05, idle);
+assert(cannon.ammo === 3 && charger.state.projectiles.length === 0, "a short press does not fire the charge cannon");
+for (let i = 0; i < 20; i += 1) charger.update(0.05, { ...idle, shootHeld: true });
+charger.update(0.05, idle);
+assert(cannon.ammo === 2 && charger.state.projectiles.length === 1, "a full charge launches one shot");
+
+const rang = createMatch({
+  countdown: 0,
+  arena,
+  rng: () => 0.5,
+  roster: [{ id: "me", name: "Me", isLocal: true, isBot: false, characterId: "pip", weaponId: "boomerang-blaster" }],
+});
+const thrower = rang.state.players[0];
+thrower.x = 4;
+thrower.z = 16;
+thrower.yaw = 0;
+thrower.pitch = 0.1;
+rang.update(1 / 60, { ...idle, shootEdge: true });
+for (let i = 0; i < 34; i += 1) rang.update(1 / 60, idle);
+const disc = rang.state.projectiles[0];
+assert(disc && disc.returning, "the boomerang turns around");
+rang.update(1 / 60, { ...idle, shootEdge: true });
+assert(rang.state.projectiles.length === 1, "only one boomerang is out at a time");
+
+const nade = createMatch({
+  countdown: 0,
+  arena,
+  rng: () => 0.5,
+  roster: [{ id: "me", name: "Me", isLocal: true, isBot: false, characterId: "pip", weaponId: "jelly-grenade" }],
+});
+const cooker = nade.state.players[0];
+cooker.x = 8;
+cooker.z = 2;
+cooker.yaw = Math.PI / 2;
+cooker.pitch = 0.35;
+nade.update(1 / 60, { ...idle, shootEdge: true });
+let popped = false;
+for (let i = 0; i < 120 && !popped; i += 1) {
+  nade.update(1 / 60, idle);
+  popped = nade.state.events.some((event) => event.type === "explode");
+}
+assert(popped, "the jelly grenade pops");
+
+const buck = createMatch({
+  countdown: 0,
+  arena,
+  rng: () => 0.2,
+  roster: [
+    { id: "me", name: "Me", isLocal: true, isBot: false, characterId: "pip", weaponId: "confetti-cannon" },
+    { id: "them", name: "Them", isLocal: false, isBot: false, characterId: "pip", weaponId: "pop-pistol" },
+  ],
+});
+const shottie = buck.state.players[0];
+const crowd = buck.state.players[1];
+shottie.x = 4;
+shottie.z = 0;
+shottie.yaw = 0;
+shottie.pitch = 0;
+shottie.invuln = 0;
+crowd.x = 4;
+crowd.z = -3.2;
+crowd.invuln = 0;
+const beforeCrowd = crowd.health;
+buck.update(1 / 60, { ...idle, shootEdge: true });
+assert(beforeCrowd - crowd.health > 20, `shotgun pellets add up (${beforeCrowd - crowd.health})`);
+
+function lostHealth(characterId) {
+  const sample = createMatch({
+    countdown: 0,
+    arena,
+    rng: () => 0.25,
+    roster: [
+      { id: "me", name: "Me", isLocal: true, isBot: false, characterId: "pip", weaponId: "pop-pistol" },
+      { id: "them", name: "Them", isLocal: false, isBot: false, characterId, weaponId: "pop-pistol" },
+    ],
+  });
+  const shooter = sample.state.players[0];
+  const target = sample.state.players[1];
+  shooter.x = 4;
+  shooter.z = 4;
+  shooter.yaw = 0;
+  shooter.pitch = 0;
+  shooter.invuln = 0;
+  target.x = 4;
+  target.z = -6;
+  target.invuln = 0;
+  sample.update(1 / 60, { ...idle, shootEdge: true });
+  return { shooter, target, lost: target.maxHealth - target.health };
+}
+const soft = lostHealth("mochi");
+const plain = lostHealth("pip");
+assert(soft.lost > 0 && soft.lost < plain.lost, `squish reduces damage (${soft.lost} vs ${plain.lost})`);
+const poke = createMatch({
+  countdown: 0,
+  arena,
+  rng: () => 0.25,
+  roster: [
+    { id: "me", name: "Me", isLocal: true, isBot: false, characterId: "pip", weaponId: "pop-pistol" },
+    { id: "them", name: "Them", isLocal: false, isBot: false, characterId: "bramble", weaponId: "pop-pistol" },
+  ],
+});
+const poker = poke.state.players[0];
+const bush = poke.state.players[1];
+poker.x = 4;
+poker.z = 0;
+poker.yaw = 0;
+poker.pitch = 0;
+poker.invuln = 0;
+bush.x = 4;
+bush.z = -2.4;
+bush.invuln = 0;
+poke.update(1 / 60, { ...idle, shootEdge: true });
+assert(poker.health < poker.maxHealth, "thorns poke a close attacker");
+
+const blinker = createMatch({
+  countdown: 0,
+  arena,
+  rng: () => 0.2,
+  roster: [{ id: "me", name: "Me", isLocal: true, isBot: false, characterId: "nova", weaponId: "pop-pistol" }],
+});
+const nova = blinker.state.players[0];
+nova.x = 4;
+nova.z = 4;
+nova.yaw = 0;
+nova.dashCd = 0;
+const z0 = nova.z;
+blinker.update(1 / 60, { ...idle, dashEdge: true });
+assert(Math.abs(nova.z - z0) > 3.5, `blink dash crosses the yard (${nova.z - z0})`);
+
+const doubles = createMatch({
+  countdown: 0,
+  arena,
+  rng: () => 0.2,
+  roster: [{ id: "me", name: "Me", isLocal: true, isBot: false, characterId: "dumpling", weaponId: "pop-pistol" }],
+});
+const dumpy = doubles.state.players[0];
+dumpy.x = 4;
+dumpy.z = 4;
+dumpy.yaw = 0;
+doubles.update(1 / 60, { ...idle, dashEdge: true });
+assert(dumpy.dashCharges === 1, "the first dash spends one charge");
+for (let i = 0; i < 30; i += 1) doubles.update(1 / 60, idle);
+doubles.update(1 / 60, { ...idle, dashEdge: true });
+assert(dumpy.dashCharges === 0 && dumpy.dashing > 0, "the second dash still fires");
+for (let i = 0; i < 12; i += 1) doubles.update(1 / 60, idle);
+doubles.update(1 / 60, { ...idle, dashEdge: true });
+assert(dumpy.dashing <= 0 && dumpy.dashCharges === 0, "a third dash waits for a charge");
+
+const quick = createMatch({
+  countdown: 0,
+  arena,
+  roster: [{ id: "me", name: "Me", isLocal: true, isBot: false, characterId: "sprout", weaponId: "pop-pistol" }],
+});
+const leafy = quick.state.players[0];
+leafy.ammo = 0;
+quick.update(1 / 60, { ...idle, reloadEdge: true });
+assert(leafy.reloadIn > 0.8 && leafy.reloadIn < 1.05, `quick hands shortens reload (${leafy.reloadIn})`);
+
+const secondSlot = normalizeSave({ ownedWeapons: ["pop-pistol", "zap-repeater"], settings: { weaponId2: "missing" } });
+assert(secondSlot.settings.weaponId2 === "pop-pistol", "a missing second blaster falls back to the primary");
 
 if (failed) {
   console.error(`${failed} check(s) failed`);

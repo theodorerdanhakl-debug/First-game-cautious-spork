@@ -35,6 +35,8 @@ const EMPTY_INPUT = {
   shootHeld: false,
   dashEdge: false,
   reloadEdge: false,
+  swapEdge: false,
+  slot: -1,
 };
 
 let idSerial = 1;
@@ -112,6 +114,9 @@ export function createMatch(options) {
     };
     takenSpawns.push(spawn);
     const placed = resolveCircle(nudged.x, nudged.z, PLAYER.radius, arena);
+    const secondary = entry.weaponId2 && entry.weaponId2 !== weapon.id ? getWeapon(entry.weaponId2) : null;
+    const dashSpec = character.dash || {};
+    const dashChargesMax = dashSpec.charges > 1 ? dashSpec.charges : 1;
     const player = {
       id: entry.id || nextId("p"),
       name: entry.name || "Fighter",
@@ -132,17 +137,27 @@ export function createMatch(options) {
       maxHealth: character.health,
       alive: true,
       respawnIn: 0,
-      invuln: countdown <= 0 ? 0 : 0,
-      dashCd: 0.4,
+      invuln: 0,
+      dashCd: dashChargesMax > 1 ? 0 : 0.4,
       dashMax: character.dashCooldown,
+      dashCharges: dashChargesMax > 1 ? dashChargesMax : 0,
+      dashChargesMax,
+      dashLock: 0,
       dashing: 0,
       dashX: 0,
       dashZ: 0,
-      ammo: weapon.magazine,
+      ammo: weapon.overheat ? 1 : weapon.magazine,
       reloadIn: 0,
-      reloadMax: weapon.reload,
+      reloadMax: weapon.reload || 1,
       fireCd: 0,
       bloom: 0,
+      heat: 0,
+      overheatIn: 0,
+      overheatMax: weapon.overheatTime || 1.2,
+      burstLeft: 0,
+      charge: 0,
+      slot: 0,
+      slots: [makeSlot(weapon), secondary && secondary.id !== weapon.id ? makeSlot(secondary) : null],
       kills: 0,
       streak: 0,
       deaths: 0,
@@ -153,10 +168,78 @@ export function createMatch(options) {
       recoilPitch: 0,
       recoilYaw: 0,
     };
+    applySlot(player, player.slots[0]);
     if (countdown <= 0) player.invuln = 0;
     state.players.push(player);
     if (player.isBot) brains.set(player.id, createBrain(rng));
   });
+
+  function makeSlot(weapon) {
+    return {
+      weaponId: weapon.id,
+      ammo: weapon.overheat ? 1 : weapon.magazine,
+      reloadIn: 0,
+      reloadMax: weapon.reload || 1,
+      fireCd: 0,
+      bloom: 0,
+      heat: 0,
+      overheatIn: 0,
+      overheatMax: weapon.overheatTime || 1.2,
+      burstLeft: 0,
+      charge: 0,
+    };
+  }
+
+  function applySlot(player, slot) {
+    player.weaponId = slot.weaponId;
+    player.ammo = slot.ammo;
+    player.reloadIn = slot.reloadIn;
+    player.reloadMax = slot.reloadMax;
+    player.fireCd = slot.fireCd;
+    player.bloom = slot.bloom;
+    player.heat = slot.heat || 0;
+    player.overheatIn = slot.overheatIn || 0;
+    player.overheatMax = slot.overheatMax || 1.2;
+    player.burstLeft = slot.burstLeft || 0;
+    player.charge = slot.charge || 0;
+  }
+
+  function saveSlot(player) {
+    const slot = player.slots && player.slots[player.slot];
+    if (!slot) return;
+    slot.ammo = player.ammo;
+    slot.reloadIn = player.reloadIn;
+    slot.reloadMax = player.reloadMax;
+    slot.fireCd = player.fireCd;
+    slot.bloom = player.bloom;
+    slot.heat = player.heat || 0;
+    slot.overheatIn = player.overheatIn || 0;
+    slot.overheatMax = player.overheatMax || 1.2;
+    slot.burstLeft = player.burstLeft || 0;
+    slot.charge = player.charge || 0;
+  }
+
+  function switchSlot(player, index) {
+    if (!player.slots || !player.slots[index] || index === player.slot) return;
+    saveSlot(player);
+    player.slot = index;
+    applySlot(player, player.slots[index]);
+    state.events.push({
+      type: "swap",
+      playerId: player.id,
+      weaponId: player.weaponId,
+      local: player.isLocal,
+    });
+  }
+
+  function refillSlots(player) {
+    for (const slot of player.slots || []) {
+      if (!slot) continue;
+      const next = makeSlot(getWeapon(slot.weaponId));
+      Object.assign(slot, next);
+    }
+    applySlot(player, player.slots[player.slot] || player.slots[0]);
+  }
 
   function endMatch() {
     if (state.phase === "ended") return;
@@ -168,8 +251,10 @@ export function createMatch(options) {
 
   function hurt(target, amount, attacker, meta) {
     if (!target || !target.alive || target.invuln > 0) return 0;
-    if (amount < 0.5) return 0;
-    const dealt = Math.max(1, Math.round(amount));
+    const resist = meta.thorns ? 0 : (getCharacter(target.characterId).perk?.resist || 0);
+    const scaled = amount * (1 - resist);
+    if (scaled < 0.5) return 0;
+    const dealt = Math.max(1, Math.round(scaled));
     target.health -= dealt;
     target.lastHurt = state.elapsed;
     target.lastAttackerId = attacker ? attacker.id : null;
@@ -186,6 +271,15 @@ export function createMatch(options) {
       attackerId: attacker ? attacker.id : null,
       color: meta.color || "#ffffff",
     });
+    if (!meta.thorns && attacker && attacker.id !== target.id && attacker.alive) {
+      const perk = getCharacter(target.characterId).perk || {};
+      if (perk.thorns) {
+        const gap = Math.hypot(attacker.x - target.x, attacker.z - target.z);
+        if (gap <= (perk.thornsRange || 3.6)) {
+          hurt(attacker, perk.thorns, target, { head: false, color: getCharacter(target.characterId).colors.accent, thorns: true });
+        }
+      }
+    }
     if (target.health <= 0) {
       target.health = 0;
       kill(target, attacker);
@@ -286,9 +380,14 @@ export function createMatch(options) {
   }
 
   function beginReload(player, weapon) {
+    if (weapon.overheat) return;
     if (player.reloadIn > 0 || player.ammo >= weapon.magazine) return;
-    player.reloadIn = weapon.reload;
-    player.reloadMax = weapon.reload;
+    const perk = getCharacter(player.characterId).perk || {};
+    const time = weapon.reload * (perk.reload || 1);
+    player.reloadIn = time;
+    player.reloadMax = time;
+    player.charge = 0;
+    player.burstLeft = 0;
     state.events.push({
       type: "reload",
       playerId: player.id,
@@ -332,9 +431,10 @@ export function createMatch(options) {
     }
   }
 
-  function spawnProjectile(player, weapon, dir) {
+  function spawnProjectile(player, weapon, dir, power = 1) {
     const muzzle = muzzleOf(player);
     const speed = weapon.projectileSpeed || 18;
+    const splashRadius = weapon.splashRadius || 0;
     state.projectiles.push({
       id: nextId("b"),
       weaponId: weapon.id,
@@ -346,34 +446,63 @@ export function createMatch(options) {
       vy: dir.y * speed,
       vz: dir.z * speed,
       radius: weapon.projectileRadius || 0.25,
-      damage: weapon.damage,
-      splash: weapon.splash || weapon.damage,
-      splashRadius: weapon.splashRadius || 2.5,
+      damage: weapon.damage * power,
+      splash: (weapon.splash || 0) * power,
+      splashRadius,
       selfSplash: weapon.selfSplash ?? 0.35,
       gravity: weapon.gravity || 0,
       bounces: weapon.bounces || 0,
       color: weapon.color,
+      fx: weapon.fx || "spark",
+      style: weapon.style || "blob",
+      boomerang: weapon.kind === "boomerang",
+      outbound: weapon.outbound || 0.46,
+      returnSpeed: weapon.returnSpeed || 28,
+      returning: false,
+      hitIds: new Set(),
+      fuse: weapon.fuse || 0,
       age: 0,
-      arm: 0.12,
-      life: 3.4,
+      arm: 0.08,
+      life: weapon.life || 3.2,
       dead: false,
     });
   }
 
-  function tryFire(player, command) {
-    const weapon = getWeapon(player.weaponId);
-    const wants = weapon.fireMode === "auto" ? command.shootHeld : command.shootEdge;
-    if (!wants || !player.alive || state.phase !== "playing") return;
-    if (player.reloadIn > 0 || player.fireCd > 0) return;
-    if (player.ammo <= 0) {
-      beginReload(player, weapon);
+  function liveShots(player, weapon) {
+    return state.projectiles.filter((projectile) => (
+      !projectile.dead && projectile.ownerId === player.id && projectile.weaponId === weapon.id
+    )).length;
+  }
+
+  function canShoot(player, weapon) {
+    if (player.reloadIn > 0 || player.overheatIn > 0) return false;
+    if (weapon.overheat) return player.heat < (weapon.heatMax || 100) - 0.01;
+    return player.ammo > 0;
+  }
+
+  function spendShot(player, weapon) {
+    if (weapon.overheat) {
+      player.heat += weapon.heatPerShot || 8;
+      if (player.heat >= (weapon.heatMax || 100)) {
+        player.heat = weapon.heatMax || 100;
+        player.overheatIn = weapon.overheatTime || 1.2;
+        player.overheatMax = player.overheatIn;
+        state.events.push({
+          type: "reload",
+          playerId: player.id,
+          weaponId: weapon.id,
+          local: player.isLocal,
+          overheat: true,
+        });
+      }
       return;
     }
     player.ammo -= 1;
-    player.fireCd = 1 / weapon.roundsPerSecond;
+  }
+
+  function shootRound(player, weapon, power = 1) {
     const spread = (weapon.spread || 0) + (player.bloom || 0);
     player.bloom = Math.min(weapon.bloomMax ?? spread, (player.bloom || 0) + (weapon.bloom || 0));
-
     const ray = aimRay(player);
     state.events.push({
       type: "fire",
@@ -384,17 +513,22 @@ export function createMatch(options) {
       y: 1.1,
       z: player.z,
       color: weapon.color,
+      fx: weapon.fx || "spark",
     });
 
-    if (weapon.kind === "projectile") {
-      const look = deviate(ray.dir, spread, rng);
-      const seen = firstImpact(ray.origin, look, weapon.range || 48, player.id);
-      const muzzle = muzzleOf(player);
-      const dir = norm(seen.point.x - muzzle.x, seen.point.y - muzzle.y, seen.point.z - muzzle.z);
-      spawnProjectile(player, weapon, dir);
+    if (weapon.kind === "projectile" || weapon.kind === "boomerang") {
+      const count = weapon.pellets || 1;
+      for (let i = 0; i < count; i += 1) {
+        const look = deviate(ray.dir, spread, rng);
+        const seen = firstImpact(ray.origin, look, weapon.range || 48, player.id);
+        const muzzle = muzzleOf(player);
+        const dir = norm(seen.point.x - muzzle.x, seen.point.y - muzzle.y, seen.point.z - muzzle.z);
+        spawnProjectile(player, weapon, dir, power);
+      }
     } else {
       const pellets = weapon.pellets || 1;
       const hits = new Map();
+      const perk = getCharacter(player.characterId).perk || {};
       for (let i = 0; i < pellets; i += 1) {
         const look = deviate(ray.dir, spread, rng);
         const confirmed = resolveShot(player, look, weapon.range || 48);
@@ -413,14 +547,15 @@ export function createMatch(options) {
           x: confirmed.point.x,
           y: confirmed.point.y,
           z: confirmed.point.z,
-          color: confirmed.kind === "player" ? "#fff6c8" : "#ffe1a8",
+          color: confirmed.kind === "player" ? "#fff6c8" : weapon.tracer || weapon.color,
           hit: confirmed.kind === "player",
           head: !!confirmed.head,
+          fx: weapon.fx || "spark",
         });
         if (confirmed.kind === "player" && confirmed.player) {
           const distance = Math.hypot(confirmed.player.x - player.x, confirmed.player.z - player.z);
-          let amount = weapon.damage * falloff(distance, weapon);
-          if (confirmed.head) amount *= weapon.headshot || 1;
+          let amount = weapon.damage * power * falloff(distance, weapon);
+          if (confirmed.head) amount *= (weapon.headshot || 1) * (perk.headshot || 1);
           const prev = hits.get(confirmed.player.id) || { amount: 0, head: false };
           prev.amount += amount;
           prev.head = prev.head || confirmed.head;
@@ -432,9 +567,83 @@ export function createMatch(options) {
         if (target) hurt(target, info.amount, player, { head: info.head, color: weapon.color });
       }
     }
-
-    if (player.ammo <= 0) beginReload(player, weapon);
     kickRecoil(player, weapon);
+  }
+
+  function handleCharge(player, weapon, command, dt) {
+    if (!player.alive || state.phase !== "playing") return;
+    if (player.reloadIn > 0 || player.overheatIn > 0) {
+      player.charge = 0;
+      return;
+    }
+    if (!weapon.overheat && player.ammo <= 0) {
+      player.charge = 0;
+      beginReload(player, weapon);
+      return;
+    }
+    if (command.shootHeld) {
+      player.charge = Math.min(weapon.chargeTime || 0.8, (player.charge || 0) + dt);
+      return;
+    }
+    if ((player.charge || 0) <= 0) return;
+    const time = player.charge;
+    player.charge = 0;
+    const need = (weapon.chargeTime || 0.8) * (weapon.chargeMin || 0.34);
+    if (time < need) {
+      player.fireCd = 0.12;
+      return;
+    }
+    if (weapon.maxOut && liveShots(player, weapon) >= weapon.maxOut) return;
+    const ratio = clamp(time / (weapon.chargeTime || 0.8), 0, 1);
+    const start = weapon.chargeStart ?? 0.4;
+    const power = start + (1 - start) * ratio;
+    spendShot(player, weapon);
+    player.fireCd = 1 / (weapon.roundsPerSecond || 0.7);
+    shootRound(player, weapon, power);
+    if (!weapon.overheat && player.ammo <= 0) beginReload(player, weapon);
+  }
+
+  function tryFire(player, command, dt) {
+    const weapon = getWeapon(player.weaponId);
+    if (!player.alive || state.phase !== "playing") return;
+    if (weapon.fireMode === "charge") {
+      handleCharge(player, weapon, command, dt);
+      return;
+    }
+    if (player.burstLeft > 0) {
+      if (player.fireCd > 0 || player.reloadIn > 0 || player.overheatIn > 0) return;
+      if (!canShoot(player, weapon)) {
+        player.burstLeft = 0;
+        beginReload(player, weapon);
+        return;
+      }
+      spendShot(player, weapon);
+      player.burstLeft -= 1;
+      if (player.overheatIn > 0 || (!weapon.overheat && player.ammo <= 0)) player.burstLeft = 0;
+      player.fireCd = player.burstLeft > 0 ? (weapon.burstGap || 0.08) : 1 / weapon.roundsPerSecond;
+      shootRound(player, weapon, 1);
+      if (!weapon.overheat && player.ammo <= 0) beginReload(player, weapon);
+      return;
+    }
+    const wants = weapon.fireMode === "auto" ? command.shootHeld : command.shootEdge;
+    if (!wants) return;
+    if (player.reloadIn > 0 || player.fireCd > 0 || player.overheatIn > 0) return;
+    if (weapon.maxOut && liveShots(player, weapon) >= weapon.maxOut) return;
+    if (!canShoot(player, weapon)) {
+      beginReload(player, weapon);
+      return;
+    }
+    spendShot(player, weapon);
+    const stopped = player.overheatIn > 0 || (!weapon.overheat && player.ammo <= 0);
+    if (weapon.fireMode === "burst" && !stopped) {
+      player.burstLeft = Math.max(0, (weapon.burst || 3) - 1);
+      player.fireCd = weapon.burstGap || 0.08;
+    } else {
+      player.burstLeft = 0;
+      player.fireCd = 1 / weapon.roundsPerSecond;
+    }
+    shootRound(player, weapon, 1);
+    if (!weapon.overheat && player.ammo <= 0) beginReload(player, weapon);
   }
 
   /**
@@ -488,10 +697,64 @@ export function createMatch(options) {
     projectile.bounces -= 1;
   }
 
+  function impact(projectile) {
+    if (projectile.dead) return;
+    if (projectile.boomerang) {
+      projectile.dead = true;
+      return;
+    }
+    if ((projectile.splashRadius || 0) <= 0) {
+      projectile.dead = true;
+      state.events.push({
+        type: "spark",
+        x: projectile.x,
+        y: projectile.y,
+        z: projectile.z,
+        color: projectile.color,
+        hit: false,
+        fx: projectile.fx || "spark",
+      });
+      return;
+    }
+    explode(projectile);
+  }
+
+  function sendHome(projectile) {
+    projectile.returning = true;
+    projectile.hitIds = new Set();
+  }
+
   function moveProjectile(projectile, dt) {
     if (projectile.dead) return;
     projectile.age += dt;
     projectile.life -= dt;
+    if (projectile.fuse && projectile.age >= projectile.fuse) {
+      explode(projectile);
+      return;
+    }
+    if (projectile.boomerang && !projectile.returning && projectile.age >= (projectile.outbound || 0.46)) {
+      sendHome(projectile);
+    }
+    if (projectile.boomerang && projectile.returning) {
+      const owner = state.players.find((player) => player.id === projectile.ownerId);
+      if (!owner) {
+        projectile.dead = true;
+        return;
+      }
+      const dx = owner.x - projectile.x;
+      const dy = (owner.y || 0) + 1.05 - projectile.y;
+      const dz = owner.z - projectile.z;
+      const dist = Math.hypot(dx, dy, dz) || 0.001;
+      if (dist < 0.9) {
+        projectile.dead = true;
+        return;
+      }
+      const speed = projectile.returnSpeed || 28;
+      projectile.vx = (dx / dist) * speed;
+      projectile.vy = (dy / dist) * speed;
+      projectile.vz = (dz / dist) * speed;
+      projectile.gravity = 0;
+    }
     projectile.vy -= projectile.gravity * dt;
     const steps = 2;
     const step = dt / steps;
@@ -502,11 +765,15 @@ export function createMatch(options) {
       projectile.z += projectile.vz * step;
 
       if (projectile.y <= projectile.radius) {
-        if (projectile.bounces > 0) {
+        if (projectile.boomerang) {
+          projectile.y = projectile.radius;
+          projectile.vy = Math.abs(projectile.vy) * 0.35 + 2;
+          if (!projectile.returning) sendHome(projectile);
+        } else if (projectile.bounces > 0) {
           projectile.y = projectile.radius;
           bounceProjectile(projectile, { x: 0, y: 1, z: 0 });
         } else {
-          explode(projectile);
+          impact(projectile);
           return;
         }
       }
@@ -518,14 +785,22 @@ export function createMatch(options) {
           const dist = Math.hypot(dx, dz);
           const min = obstacle.radius + projectile.radius;
           if (dist < min && projectile.y < obstacle.h + projectile.radius && projectile.y > -0.2) {
-            if (projectile.bounces > 0) {
+            if (projectile.boomerang) {
+              if (!projectile.returning) {
+                const nx = dx / (dist || 1);
+                const nz = dz / (dist || 1);
+                projectile.x = obstacle.x + nx * min;
+                projectile.z = obstacle.z + nz * min;
+                sendHome(projectile);
+              }
+            } else if (projectile.bounces > 0) {
               const nx = dx / (dist || 1);
               const nz = dz / (dist || 1);
               projectile.x = obstacle.x + nx * min;
               projectile.z = obstacle.z + nz * min;
               bounceProjectile(projectile, { x: nx, y: 0, z: nz });
             } else {
-              explode(projectile);
+              impact(projectile);
               return;
             }
           }
@@ -534,7 +809,9 @@ export function createMatch(options) {
           && Math.abs(projectile.x - obstacle.x) < obstacle.w / 2 + projectile.radius
           && Math.abs(projectile.z - obstacle.z) < obstacle.d / 2 + projectile.radius
         ) {
-          if (projectile.bounces > 0) {
+          if (projectile.boomerang) {
+            if (!projectile.returning) sendHome(projectile);
+          } else if (projectile.bounces > 0) {
             const px = (obstacle.w / 2 + projectile.radius) - Math.abs(projectile.x - obstacle.x);
             const pz = (obstacle.d / 2 + projectile.radius) - Math.abs(projectile.z - obstacle.z);
             if (px < pz) {
@@ -547,7 +824,7 @@ export function createMatch(options) {
               bounceProjectile(projectile, { x: 0, y: 0, z: sign });
             }
           } else {
-            explode(projectile);
+            impact(projectile);
             return;
           }
         }
@@ -555,7 +832,16 @@ export function createMatch(options) {
 
       const radial = Math.hypot(projectile.x, projectile.z);
       if (radial > arena.radius - projectile.radius) {
-        if (projectile.bounces > 0) {
+        if (projectile.boomerang) {
+          if (!projectile.returning) {
+            const nx = projectile.x / (radial || 1);
+            const nz = projectile.z / (radial || 1);
+            const limit = arena.radius - projectile.radius - 0.05;
+            projectile.x = nx * limit;
+            projectile.z = nz * limit;
+            sendHome(projectile);
+          }
+        } else if (projectile.bounces > 0) {
           const nx = projectile.x / (radial || 1);
           const nz = projectile.z / (radial || 1);
           const limit = arena.radius - projectile.radius - 0.05;
@@ -563,7 +849,7 @@ export function createMatch(options) {
           projectile.z = nz * limit;
           bounceProjectile(projectile, { x: -nx, y: 0, z: -nz });
         } else {
-          explode(projectile);
+          impact(projectile);
           return;
         }
       }
@@ -580,15 +866,46 @@ export function createMatch(options) {
             PLAYER.radius,
             PLAYER.height,
           );
-          if (gap <= PLAYER.radius + projectile.radius) {
-            explode(projectile);
+          if (gap > PLAYER.radius + projectile.radius) continue;
+          if (projectile.boomerang) {
+            if (!projectile.hitIds) projectile.hitIds = new Set();
+            if (projectile.hitIds.has(player.id)) continue;
+            projectile.hitIds.add(player.id);
+            const attacker = state.players.find((entry) => entry.id === projectile.ownerId) || null;
+            hurt(player, projectile.damage, attacker, { head: false, color: projectile.color });
+            state.events.push({
+              type: "spark",
+              x: projectile.x,
+              y: projectile.y,
+              z: projectile.z,
+              color: projectile.color,
+              hit: true,
+              fx: projectile.fx || "star",
+            });
+            continue;
+          }
+          if ((projectile.splashRadius || 0) <= 0) {
+            const attacker = state.players.find((entry) => entry.id === projectile.ownerId) || null;
+            hurt(player, projectile.damage, attacker, { head: false, color: projectile.color });
+            projectile.dead = true;
+            state.events.push({
+              type: "spark",
+              x: projectile.x,
+              y: projectile.y,
+              z: projectile.z,
+              color: projectile.color,
+              hit: true,
+              fx: projectile.fx || "star",
+            });
             return;
           }
+          explode(projectile);
+          return;
         }
       }
 
       if (projectile.life <= 0 || projectile.y > 18) {
-        explode(projectile);
+        impact(projectile);
         return;
       }
     }
@@ -605,11 +922,13 @@ export function createMatch(options) {
         shootHeld: input.shootHeld,
         dashEdge: input.dashEdge,
         reloadEdge: input.reloadEdge,
+        swapEdge: input.swapEdge,
+        slot: input.slot === undefined ? -1 : input.slot,
       };
     }
     const brain = brains.get(player.id);
     if (!brain) {
-      return { moveX: 0, moveZ: 0, shootEdge: false, shootHeld: false, dashEdge: false, reloadEdge: false };
+      return { moveX: 0, moveZ: 0, shootEdge: false, shootHeld: false, dashEdge: false, reloadEdge: false, swapEdge: false, slot: -1 };
     }
     const command = thinkBot(brain, player, state, arena, dt, difficulty, rng);
     applyBotAim(player, command, difficulty, dt);
@@ -619,15 +938,41 @@ export function createMatch(options) {
   function updatePlayer(player, input, dt) {
     const weapon = getWeapon(player.weaponId);
     const character = getCharacter(player.characterId);
+    const perk = character.perk || {};
+    const dashSpec = character.dash || {};
     player.fireCd = Math.max(0, player.fireCd - dt);
-    player.dashCd = Math.max(0, player.dashCd - dt);
+    player.dashLock = Math.max(0, (player.dashLock || 0) - dt);
+    if (player.dashChargesMax > 1) {
+      if (player.dashCharges < player.dashChargesMax) {
+        player.dashCd = Math.max(0, player.dashCd - dt);
+        if (player.dashCd <= 0) {
+          player.dashCharges += 1;
+          player.dashCd = player.dashCharges < player.dashChargesMax ? character.dashCooldown : 0;
+          player.dashMax = character.dashCooldown;
+        }
+      }
+    } else {
+      player.dashCd = Math.max(0, player.dashCd - dt);
+      player.dashCharges = player.dashCd <= 0 ? 1 : 0;
+    }
     player.invuln = Math.max(0, player.invuln - dt);
-    player.bloom = Math.max(0, (player.bloom || 0) - (weapon.bloomRecovery || 0.08) * dt);
+    player.bloom = Math.max(0, (player.bloom || 0) - (weapon.bloomRecovery || 0.08) * (perk.bloom || 1) * dt);
+    if (player.overheatIn > 0) {
+      player.overheatIn -= dt;
+      if (player.overheatIn <= 0) {
+        player.overheatIn = 0;
+        player.heat = 0;
+        state.events.push({ type: "reloaded", playerId: player.id, local: player.isLocal });
+      }
+    } else if (weapon.overheat) {
+      player.heat = Math.max(0, (player.heat || 0) - (weapon.coolRate || 28) * dt);
+    }
     if (player.reloadIn > 0) {
       player.reloadIn -= dt;
       if (player.reloadIn <= 0) {
         player.reloadIn = 0;
-        player.ammo = weapon.magazine;
+        player.ammo = weapon.overheat ? 1 : weapon.magazine;
+        player.heat = 0;
         state.events.push({ type: "reloaded", playerId: player.id, local: player.isLocal });
       }
     }
@@ -652,9 +997,8 @@ export function createMatch(options) {
         player.grounded = true;
         player.health = player.maxHealth;
         player.alive = true;
-        player.invuln = MATCH.spawnInvuln;
-        player.ammo = weapon.magazine;
-        player.reloadIn = 0;
+        player.invuln = MATCH.spawnInvuln + (perk.spawnShield || 0);
+        refillSlots(player);
         player.bloom = 0;
         player.recoilPitch = 0;
         player.recoilYaw = 0;
@@ -668,19 +1012,50 @@ export function createMatch(options) {
     const command = commandFor(player, input, dt);
     recoverRecoil(player, weapon, dt);
     const wish = wishDirection(player.yaw, command.moveX, command.moveZ);
-    if (player.dashing <= 0 && command.dashEdge && player.dashCd <= 0) {
+    const dashReady = player.dashChargesMax > 1
+      ? player.dashCharges > 0 && player.dashLock <= 0
+      : player.dashCd <= 0;
+    if (player.dashing <= 0 && command.dashEdge && dashReady) {
       const length = Math.hypot(wish.x, wish.z);
       const basis = flatBasis(player.yaw);
       player.dashX = length > 0.15 ? wish.x / length : basis.forwardX;
       player.dashZ = length > 0.15 ? wish.z / length : basis.forwardZ;
-      player.dashing = character.dashTime;
-      player.dashCd = character.dashCooldown;
-      player.dashMax = character.dashCooldown;
-      player.vx = player.dashX * character.dashSpeed;
-      player.vz = player.dashZ * character.dashSpeed;
-      player.vy = Math.max(player.vy, MOVE.dashHop);
-      player.grounded = false;
-      player.invuln = Math.max(player.invuln, MATCH.dashInvuln);
+      const hop = dashSpec.hop === undefined ? MOVE.dashHop : dashSpec.hop;
+      if (player.dashChargesMax > 1) {
+        player.dashCharges -= 1;
+        player.dashLock = dashSpec.gap || 0.32;
+        if (player.dashCharges < player.dashChargesMax && player.dashCd <= 0) {
+          player.dashCd = character.dashCooldown;
+          player.dashMax = character.dashCooldown;
+        }
+      } else {
+        player.dashCd = character.dashCooldown;
+        player.dashMax = character.dashCooldown;
+        player.dashCharges = 0;
+      }
+      player.invuln = Math.max(player.invuln, MATCH.dashInvuln + (dashSpec.invuln || 0));
+      if (dashSpec.style === "blink") {
+        const dist = character.dashSpeed * character.dashTime;
+        const landed = resolveCircle(
+          player.x + player.dashX * dist,
+          player.z + player.dashZ * dist,
+          PLAYER.radius,
+          arena,
+        );
+        player.x = landed.x;
+        player.z = landed.z;
+        player.vx = player.dashX * character.speed;
+        player.vz = player.dashZ * character.speed;
+        player.dashing = 0.08;
+      } else {
+        player.dashing = character.dashTime;
+        player.vx = player.dashX * character.dashSpeed;
+        player.vz = player.dashZ * character.dashSpeed;
+      }
+      if (hop > 0) {
+        player.vy = Math.max(player.vy, hop);
+        player.grounded = false;
+      }
       state.events.push({
         type: "dash",
         playerId: player.id,
@@ -689,6 +1064,7 @@ export function createMatch(options) {
         z: player.z,
         color: character.colors.body,
         local: player.isLocal,
+        style: dashSpec.style || "slide",
       });
     }
     stepMotion(player, character, wish, dt);
@@ -750,7 +1126,10 @@ export function createMatch(options) {
       if (state.countdown <= 0) {
         state.countdown = 0;
         state.phase = "playing";
-        for (const player of state.players) player.invuln = Math.max(player.invuln, 0.45);
+        for (const player of state.players) {
+          const bonus = getCharacter(player.characterId).perk?.spawnShield || 0;
+          player.invuln = Math.max(player.invuln, 0.45 + bonus);
+        }
         state.events.push({ type: "go" });
       }
       for (const player of state.players) {
@@ -771,9 +1150,11 @@ export function createMatch(options) {
     for (const player of state.players) {
       const command = commands.get(player.id);
       if (!command || !player.alive || state.phase !== "playing") continue;
+      if (typeof command.slot === "number" && command.slot >= 0) switchSlot(player, command.slot);
+      else if (command.swapEdge) switchSlot(player, player.slot === 0 ? 1 : 0);
       const weapon = getWeapon(player.weaponId);
       if (command.reloadEdge) beginReload(player, weapon);
-      tryFire(player, command);
+      tryFire(player, command, step);
     }
     for (const projectile of state.projectiles) moveProjectile(projectile, step);
     state.projectiles = state.projectiles.filter((projectile) => !projectile.dead);

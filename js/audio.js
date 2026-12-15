@@ -1,7 +1,9 @@
 /**
  * Procedural sound effects. Nothing is loaded from a file — every blip,
  * boom, and fanfare is an oscillator or a noise burst.
+ * Weapon noises live on each blaster in data/weapons.js.
  */
+import { getWeapon } from "../data/weapons.js";
 
 function noiseBuffer(ctx) {
   if (noiseBuffer.cache) return noiseBuffer.cache;
@@ -82,26 +84,6 @@ export function createAudio() {
     }
   }
 
-  const weapons = {
-    "pop-pistol": () => blip({ freq: 760, dur: 0.07, type: "square", volume: 0.16, slide: -420, tone: 0.7 }),
-    "confetti-cannon": () => {
-      blip({ freq: 130, dur: 0.16, type: "sine", volume: 0.22, slide: -70, tone: 0.9, noise: 0.85, noiseFreq: 520, noiseSlide: -300 });
-    },
-    "gumball-lobber": () => blip({ freq: 280, dur: 0.16, type: "triangle", volume: 0.2, slide: 220, tone: 0.85 }),
-    "zap-repeater": () => blip({ freq: 1240, dur: 0.04, type: "square", volume: 0.09, slide: -500, tone: 0.55 }),
-    "party-popper": () => blip({
-      freq: 210,
-      dur: 0.22,
-      type: "sawtooth",
-      volume: 0.16,
-      slide: -140,
-      tone: 0.45,
-      noise: 0.7,
-      noiseFreq: 300,
-      noiseSlide: -180,
-    }),
-  };
-
   const bank = {
     ui: () => blip({ freq: 520, dur: 0.05, type: "triangle", volume: 0.1, slide: 180 }),
     back: () => blip({ freq: 340, dur: 0.06, type: "triangle", volume: 0.08, slide: -120 }),
@@ -173,10 +155,13 @@ export function createAudio() {
       fn();
     },
     weapon(id, scale = 1) {
-      const fn = weapons[id] || weapons["pop-pistol"];
+      const sounds = getWeapon(id).sound;
+      const list = Array.isArray(sounds) ? sounds : [sounds];
       const previous = volume;
       volume *= scale;
-      fn();
+      for (const sound of list) {
+        if (sound) blip(sound);
+      }
       volume = previous;
     },
   };

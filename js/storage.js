@@ -26,6 +26,7 @@ export function defaultSave() {
       quality: "high",
       characterId: "pip",
       weaponId: "pop-pistol",
+      weaponId2: "pop-pistol",
       bots: 5,
       difficulty: "normal",
     },
@@ -54,6 +55,9 @@ export function normalizeSave(raw) {
   save.ownedCharacters = uniqueOwned(save.ownedCharacters, "pip", getCharacter);
   if (!save.ownedWeapons.includes(save.settings.weaponId)) {
     save.settings.weaponId = save.ownedWeapons[0];
+  }
+  if (!save.ownedWeapons.includes(save.settings.weaponId2)) {
+    save.settings.weaponId2 = save.settings.weaponId;
   }
   if (!save.ownedCharacters.includes(save.settings.characterId)) {
     save.settings.characterId = save.ownedCharacters[0];
