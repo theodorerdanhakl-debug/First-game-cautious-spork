@@ -1,6 +1,8 @@
 /** localStorage save for collection, currency, pity, and settings. */
 
+import { ARENAS } from "../data/arenas.js";
 import { getCharacter } from "../data/characters.js";
+import { getDifficulty, getMode } from "../data/match.js";
 import { getWeapon } from "../data/weapons.js";
 
 export const SAVE_KEY = "popshot-arena-save-v1";
@@ -34,6 +36,8 @@ export function defaultSave() {
       weaponId2: "pop-pistol",
       bots: 5,
       difficulty: "normal",
+      arenaId: "candy-yard",
+      mode: "ffa",
     },
   };
 }
@@ -73,6 +77,9 @@ export function normalizeSave(raw) {
   save.settings.shake = clampSetting(save.settings.shake, 0, 1.4, 1);
   if (!["low", "medium", "high"].includes(save.settings.quality)) save.settings.quality = "high";
   save.settings.bots = Math.round(clampSetting(save.settings.bots, 1, 7, 5));
+  save.settings.difficulty = getDifficulty(save.settings.difficulty).id;
+  save.settings.mode = getMode(save.settings.mode).id;
+  if (!ARENAS.some((arena) => arena.id === save.settings.arenaId)) save.settings.arenaId = ARENAS[0].id;
   save.modifiers = { luck: clampSetting(save.modifiers && save.modifiers.luck, 0, 1, 0) };
   save.luckMeter = Math.round(clampSetting(raw && raw.luckMeter, 0, 100, 0));
   save.charmUntil = Math.max(0, Math.floor(Number(raw && raw.charmUntil) || 0));

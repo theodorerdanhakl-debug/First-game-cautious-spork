@@ -18,7 +18,8 @@ import { getBanner } from "../data/banners.js";
 import { aimVector, rayCapsule, resolveCircle } from "../js/math.js";
 import { MockNetwork } from "../js/network.js";
 import { normalizeSave, defaultSave } from "../js/storage.js";
-import { getArena } from "../data/arenas.js";
+import { ARENAS, getArena } from "../data/arenas.js";
+import { BOT_NAMES, DIFFICULTIES, MODES, getDifficulty, getMode } from "../data/match.js";
 import { CHARACTERS } from "../data/characters.js";
 import { WEAPONS } from "../data/weapons.js";
 import { snapshotMatch } from "../js/state.js";
@@ -534,6 +535,138 @@ const leafy = quick.state.players[0];
 leafy.ammo = 0;
 quick.update(1 / 60, { ...idle, reloadEdge: true });
 assert(leafy.reloadIn > 0.8 && leafy.reloadIn < 1.05, `quick hands shortens reload (${leafy.reloadIn})`);
+
+assert(ARENAS.length >= 3, `three cartoon yards (${ARENAS.length})`);
+const arenaIds = new Set(ARENAS.map((entry) => entry.id));
+assert(arenaIds.size === ARENAS.length, "arena ids are unique");
+for (const entry of ARENAS) {
+  assert(entry.obstacles.length >= 4, `${entry.name} has cover`);
+  assert(entry.pads.length >= 2, `${entry.name} has jump pads`);
+  assert(entry.hazards.length >= 1, `${entry.name} has a hazard`);
+  assert(entry.pickups.length >= 2, `${entry.name} has pickups`);
+  assert(entry.spawns.length >= 6, `${entry.name} has spawns`);
+}
+assert(getDifficulty("easy").aim > getDifficulty("normal").aim, "easy aim is looser than normal");
+assert(getDifficulty("normal").aim > getDifficulty("hard").aim, "normal aim is looser than hard");
+assert(getDifficulty("easy").reaction > getDifficulty("hard").reaction, "easy bots react slower than hard bots");
+assert(getDifficulty("sharp").id === "hard", "the old sharp preset is hard");
+assert(MODES.ffa.teams === false && MODES.tdm.teams === true && MODES.race.killLimit < MODES.ffa.killLimit, "modes cover free-for-all, teams, and a shorter race");
+assert(BOT_NAMES.length >= 12 && BOT_NAMES.some((name) => name.includes(" ")), "bot names are a funny cast");
+assert(normalizeSave({ settings: { difficulty: "sharp", arenaId: "nope", mode: "race" } }).settings.difficulty === "hard", "saved sharp difficulty becomes hard");
+assert(normalizeSave({ settings: { arenaId: "soda-springs" } }).settings.arenaId === "soda-springs", "a known yard is kept");
+assert(getMode("nope").id === "ffa", "an unknown mode is free-for-all");
+
+const yard = getArena("candy-yard");
+const spring = createMatch({
+  countdown: 0,
+  arena: yard,
+  roster: [{ id: "me", name: "Me", isLocal: true, isBot: false, characterId: "pip", weaponId: "pop-pistol" }],
+});
+const hopper = spring.state.players[0];
+hopper.x = yard.pads[0].x;
+hopper.z = yard.pads[0].z;
+hopper.y = 0;
+hopper.grounded = true;
+hopper.vy = 0;
+spring.update(1 / 60, idle);
+assert(hopper.vy > 8, `a jump pad launches you (${hopper.vy})`);
+
+const puddle = createMatch({
+  countdown: 0,
+  arena: yard,
+  roster: [{ id: "me", name: "Me", isLocal: true, isBot: false, characterId: "pip", weaponId: "pop-pistol" }],
+});
+const soaker = puddle.state.players[0];
+soaker.x = yard.hazards[0].x;
+soaker.z = yard.hazards[0].z;
+soaker.invuln = 0;
+const soaked = soaker.health;
+for (let i = 0; i < 60; i += 1) puddle.update(1 / 60, idle);
+assert(soaker.health < soaked - 8, `soda hurts if you stand in it (${soaked} to ${soaker.health})`);
+
+const snack = createMatch({
+  countdown: 0,
+  arena: yard,
+  roster: [{ id: "me", name: "Me", isLocal: true, isBot: false, characterId: "pip", weaponId: "pop-pistol" }],
+});
+const snacker = snack.state.players[0];
+snacker.x = yard.pickups[0].x;
+snacker.z = yard.pickups[0].z;
+snacker.health = 40;
+snacker.invuln = 0;
+snack.update(1 / 60, idle);
+assert(snacker.health === 80, `a pickup heals (${snacker.health})`);
+assert(snack.state.pickups[0].readyAt > 0, "the pickup goes on cooldown");
+
+const allies = createMatch({
+  countdown: 0,
+  mode: "tdm",
+  arena: yard,
+  roster: [
+    { id: "me", name: "Me", isLocal: true, isBot: false, team: 0, characterId: "pip", weaponId: "pop-pistol" },
+    { id: "pal", name: "Pal", isLocal: false, isBot: false, team: 0, characterId: "pip", weaponId: "pop-pistol" },
+  ],
+});
+const allyShooter = allies.state.players[0];
+const ally = allies.state.players[1];
+allyShooter.x = 4;
+allyShooter.z = 4;
+allyShooter.yaw = 0;
+allyShooter.invuln = 0;
+ally.x = 4;
+ally.z = -6;
+ally.invuln = 0;
+const allyHealth = ally.health;
+allies.update(1 / 60, { ...idle, shootEdge: true });
+assert(ally.health === allyHealth, "teammates do not hurt each other");
+ally.team = 1;
+allyShooter.fireCd = 0;
+ally.invuln = 0;
+allies.update(1 / 60, { ...idle, shootEdge: true });
+assert(ally.health < allyHealth, "the other team still takes the shot");
+
+const sprint = createMatch({
+  countdown: 0,
+  mode: "race",
+  roster: [{ id: "me", name: "Me", isLocal: true, isBot: false, characterId: "pip", weaponId: "pop-pistol" }],
+});
+assert(sprint.state.killLimit === MODES.race.killLimit && sprint.state.timeLeft === MODES.race.duration, "kill race is the short mode");
+
+const dashy = createMatch({
+  countdown: 0,
+  difficulty: "hard",
+  arena: yard,
+  rng: () => 0,
+  roster: [
+    { id: "me", name: "Me", isLocal: true, isBot: false, characterId: "pip", weaponId: "pop-pistol" },
+    { id: "zip", name: "Zip", isLocal: false, isBot: true, personality: "dasher", characterId: "pip", weaponId: "pop-pistol" },
+  ],
+});
+const zip = dashy.state.players[1];
+for (let i = 0; i < 90; i += 1) dashy.update(1 / 60, idle);
+assert(zip.dashCd > 1, `a dasher bot spends its dash (${zip.dashCd})`);
+
+const hungry = createMatch({
+  countdown: 0,
+  difficulty: "hard",
+  arena: yard,
+  rng: () => 0.2,
+  roster: [
+    { id: "me", name: "Me", isLocal: true, isBot: false, characterId: "pip", weaponId: "pop-pistol" },
+    { id: "nib", name: "Nib", isLocal: false, isBot: true, personality: "sneaky", characterId: "pip", weaponId: "pop-pistol" },
+  ],
+});
+const nib = hungry.state.players[1];
+const watcherBot = hungry.state.players[0];
+nib.x = yard.pickups[0].x - 2.2;
+nib.z = yard.pickups[0].z;
+nib.health = 22;
+nib.invuln = 0;
+watcherBot.x = -16;
+watcherBot.z = -16;
+watcherBot.invuln = 0;
+for (let i = 0; i < 150; i += 1) hungry.update(1 / 60, idle);
+assert(nib.health > 22, `a hurt bot collects a pickup (${nib.health})`);
 
 const secondSlot = normalizeSave({ ownedWeapons: ["pop-pistol", "zap-repeater"], settings: { weaponId2: "missing" } });
 assert(secondSlot.settings.weaponId2 === "pop-pistol", "a missing second blaster falls back to the primary");

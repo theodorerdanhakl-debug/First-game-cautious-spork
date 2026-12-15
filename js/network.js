@@ -17,6 +17,7 @@
  * MockNetwork keeps every room in memory and invents players so the lobby
  * can be clicked through with no server.
  */
+import { BOT_NAMES, MODES } from "../data/match.js";
 
 export class NetworkClient {
   createRoom() { throw new Error("NetworkClient.createRoom is not implemented"); }
@@ -42,10 +43,7 @@ const ROOM_TITLES = [
   "Marble Mixer",
   "Taffy Trouble",
 ];
-const SIM_NAMES = [
-  "Ziggy", "Noodle", "Waffles", "Dottie", "Gizmo", "Buttons",
-  "Jelly", "Crumb", "Pickle", "Taffy", "Bingo", "Marble", "Scoot", "Bubbles",
-];
+const MODE_LABELS = Object.values(MODES).map((mode) => mode.label);
 
 function makeCode(rng) {
   let code = "";
@@ -64,7 +62,7 @@ function cloneRoom(room) {
     isPublic: room.isPublic,
     maxPlayers: room.maxPlayers,
     status: room.status,
-    mode: "Free for All",
+    mode: room.mode || MODE_LABELS[0],
     hostId: room.hostId,
     players: room.players.map((player) => ({ ...player })),
   };
@@ -78,7 +76,7 @@ function summarize(room) {
     players: room.players.length,
     maxPlayers: room.maxPlayers,
     status: room.status,
-    mode: "Free for All",
+    mode: room.mode || MODE_LABELS[0],
   };
 }
 
@@ -138,13 +136,14 @@ export class MockNetwork extends NetworkClient {
     }
   }
 
-  createRoom({ name, isPublic = false, maxPlayers = 6 } = {}) {
+  createRoom({ name, isPublic = false, maxPlayers = 6, mode } = {}) {
     if (this.room) this.leaveRoom();
     const slots = Math.max(2, Math.min(8, maxPlayers | 0));
     const room = this._makeRoom({
       name: String(name || `${this.local.name}'s lobby`).slice(0, 28),
       isPublic,
       maxPlayers: slots,
+      mode,
     });
     const host = this._localMember(true);
     host.ready = false;
@@ -291,9 +290,9 @@ export class MockNetwork extends NetworkClient {
     if (this.room) {
       for (const player of this.room.players) used.add(player.name);
     }
-    let name = SIM_NAMES[Math.floor(this.rng() * SIM_NAMES.length)];
-    for (let i = 0; i < SIM_NAMES.length && used.has(name); i += 1) {
-      name = SIM_NAMES[(SIM_NAMES.indexOf(name) + 1) % SIM_NAMES.length];
+    let name = BOT_NAMES[Math.floor(this.rng() * BOT_NAMES.length)];
+    for (let i = 0; i < BOT_NAMES.length && used.has(name); i += 1) {
+      name = BOT_NAMES[(BOT_NAMES.indexOf(name) + 1) % BOT_NAMES.length];
     }
     return {
       id: `sim-${this._seq}`,
@@ -305,7 +304,7 @@ export class MockNetwork extends NetworkClient {
     };
   }
 
-  _makeRoom({ name, isPublic, maxPlayers }) {
+  _makeRoom({ name, isPublic, maxPlayers, mode }) {
     const code = this._uniqueCode();
     this._seq += 1;
     return {
@@ -314,6 +313,7 @@ export class MockNetwork extends NetworkClient {
       name,
       isPublic,
       maxPlayers,
+      mode: mode || MODE_LABELS[this._seq % MODE_LABELS.length],
       status: "waiting",
       hostId: null,
       players: [],

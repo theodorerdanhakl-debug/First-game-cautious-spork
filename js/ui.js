@@ -5,7 +5,8 @@
 import { BANNERS, RARITY_LABEL, RARITY_ORDER, getBanner } from "../data/banners.js";
 import { CHARACTERS, characterStats, getCharacter } from "../data/characters.js";
 import { WEAPONS, getWeapon, weaponStats } from "../data/weapons.js";
-import { DIFFICULTIES, MATCH } from "../data/match.js";
+import { ARENAS } from "../data/arenas.js";
+import { DIFFICULTIES, MATCH, MODES } from "../data/match.js";
 import {
   CHARM_COST,
   buyCharm,
@@ -65,6 +66,7 @@ export function createUI(deps) {
     if (name === "gacha-history") refreshHistory();
     if (name === "collection") refreshCollection();
     if (name === "loadout") refreshLoadout();
+    if (name === "lobby") refreshSetup(screens.get("lobby"));
     if (name === "bots") refreshBots();
     if (name === "settings") refreshSettings();
     if (name === "browser") deps.network && renderBrowser(network.listPublicRooms());
@@ -134,7 +136,7 @@ export function createUI(deps) {
     const brand = el("div", "brand");
     brand.append(el("div", "brand-mark", "P"), (() => {
       const text = el("div");
-      text.append(el("div", "brand-name", "Popshot Arena"), el("div", "brand-sub", "Free-for-all. Extra bouncy."));
+      text.append(el("div", "brand-name", "Popshot Arena"), el("div", "brand-sub", "Pick a yard, a mode, and how sharp the bots are."));
       return text;
     })());
     const actions = el("div", "top-actions");
@@ -175,8 +177,18 @@ export function createUI(deps) {
     });
     side.append(crate, loadout, collection);
 
-    const foot = el("footer", "lobby-foot", "Version 1  ·  Candy Yard");
-    screen.append(bar, grid, side, foot);
+    const setup = el("div", "panel setup-panel");
+    setup.append(el("h3", null, "Match setup"));
+    const mapRow = choiceRow("Map", ARENAS.map((arena) => ({ id: arena.id, label: arena.name })), () => {
+      if (deps.onArena) deps.onArena(save.settings.arenaId);
+    });
+    const modeRow = choiceRow("Mode", Object.values(MODES), () => {});
+    const diffRow = choiceRow("Difficulty", Object.values(DIFFICULTIES), () => {});
+    const blurb = el("p", "hint setup-blurb");
+    setup.append(mapRow.row, modeRow.row, diffRow.row, blurb);
+    const foot = el("footer", "lobby-foot", "Version 1");
+    screen.append(bar, grid, setup, side, foot);
+    screen._setup = { mapRow, modeRow, diffRow, blurb, foot };
     screenRoot.append(screen);
     screens.set("lobby", screen);
   }
@@ -210,20 +222,12 @@ export function createUI(deps) {
       botsLabel.querySelector("strong").textContent = bots.value;
       deps.persist();
     });
-    const diffLabel = el("span", "field-label", "Bot mood");
-    const diff = el("div", "segment");
-    for (const entry of Object.values(DIFFICULTIES)) {
-      const chip = el("button", "seg", entry.label);
-      chip.type = "button";
-      chip.dataset.id = entry.id;
-      chip.addEventListener("click", () => {
-        audio.play("ui");
-        save.settings.difficulty = entry.id;
-        for (const node of diff.children) node.classList.toggle("on", node === chip);
-        deps.persist();
-      });
-      diff.append(chip);
-    }
+    const mapRow = choiceRow("Map", ARENAS.map((arena) => ({ id: arena.id, label: arena.name })), () => {
+      if (deps.onArena) deps.onArena(save.settings.arenaId);
+    });
+    const modeRow = choiceRow("Mode", Object.values(MODES), () => {});
+    const diffRow = choiceRow("Difficulty", Object.values(DIFFICULTIES), () => {});
+    const blurb = el("p", "hint setup-blurb");
     const start = button("Start match", "btn-xl", () => {
       deps.onPlayBots({
         characterId: save.settings.characterId,
@@ -233,16 +237,64 @@ export function createUI(deps) {
         difficulty: save.settings.difficulty,
       });
     });
-    panel.append(summary, change, botsLabel, bots, diffLabel, diff, start);
+    panel.append(summary, change, botsLabel, bots, mapRow.row, modeRow.row, diffRow.row, blurb, start);
     screen.append(panel);
     screenRoot.append(screen);
     screens.set("bots", screen);
-    screen._rows = { summary, diff };
+    screen._rows = { summary, mapRow, modeRow, diffRow, blurb };
+  }
+
+  function choiceRow(label, entries, after) {
+    const row = el("div", "choice-row");
+    row.append(el("span", "field-label", label));
+    const seg = el("div", "segment");
+    const key = label === "Map" ? "arenaId" : label === "Mode" ? "mode" : "difficulty";
+    for (const entry of entries) {
+      const chip = el("button", "seg", entry.label);
+      chip.type = "button";
+      chip.dataset.id = entry.id;
+      chip.addEventListener("click", () => {
+        audio.play("ui");
+        save.settings[key] = entry.id;
+        deps.persist();
+        refreshSetup(screens.get("lobby"));
+        refreshBots();
+        if (after) after(entry.id);
+      });
+      seg.append(chip);
+    }
+    row.append(seg);
+    return { row, seg, key };
+  }
+
+  function markChoice(choice) {
+    if (!choice) return;
+    for (const node of choice.seg.children) node.classList.toggle("on", node.dataset.id === save.settings[choice.key]);
+  }
+
+  function setupBlurb() {
+    const arena = ARENAS.find((entry) => entry.id === save.settings.arenaId) || ARENAS[0];
+    const mode = MODES[save.settings.mode] || MODES.ffa;
+    const difficulty = DIFFICULTIES[save.settings.difficulty] || DIFFICULTIES.normal;
+    return `${arena.name} · ${mode.label} · ${difficulty.label}. ${mode.blurb}`;
+  }
+
+  function refreshSetup(screen) {
+    if (!screen || !screen._setup) return;
+    const { mapRow, modeRow, diffRow, blurb, foot } = screen._setup;
+    markChoice(mapRow);
+    markChoice(modeRow);
+    markChoice(diffRow);
+    blurb.textContent = setupBlurb();
+    if (foot) {
+      const arena = ARENAS.find((entry) => entry.id === save.settings.arenaId) || ARENAS[0];
+      foot.textContent = `Version 1  ·  ${arena.name}`;
+    }
   }
 
   function refreshBots() {
     const screen = screens.get("bots");
-    const { summary, diff } = screen._rows;
+    const { summary, mapRow, modeRow, diffRow, blurb } = screen._rows;
     const character = getCharacter(save.settings.characterId);
     const primary = getWeapon(save.settings.weaponId);
     const secondId = save.settings.weaponId2;
@@ -253,7 +305,10 @@ export function createUI(deps) {
       el("p", null, `${character.name} · ${character.perk?.name || "Fighter"}`),
       el("p", null, same ? primary.name : `${primary.name}  +  ${second.name}`),
     );
-    for (const node of diff.children) node.classList.toggle("on", node.dataset.id === save.settings.difficulty);
+    markChoice(mapRow);
+    markChoice(modeRow);
+    markChoice(diffRow);
+    blurb.textContent = setupBlurb();
   }
 
   function buildLoadout() {
@@ -372,6 +427,7 @@ export function createUI(deps) {
         name: name.value,
         isPublic: false,
         maxPlayers: Number(slots.value),
+        mode: (MODES[save.settings.mode] || MODES.ffa).label,
       });
       if (!result.ok) showToast(result.message);
       else show("room");
@@ -413,6 +469,7 @@ export function createUI(deps) {
         name: `${save.settings.nickname}'s public`,
         isPublic: true,
         maxPlayers: 8,
+        mode: (MODES[save.settings.mode] || MODES.ffa).label,
       });
       if (result.ok) show("room");
     }));
@@ -1170,7 +1227,9 @@ export function createUI(deps) {
     const rootNode = el("div", "overlay hidden");
     const card = el("div", "panel results-card");
     const place = el("div", "place", "1st");
+    const team = el("p", "results-team");
     const summary = el("p", "results-summary");
+    const stats = el("div", "results-stats");
     const coins = el("div", "results-coins");
     const luck = el("p", "results-luck");
     const board = el("ol", "results-board");
@@ -1183,9 +1242,9 @@ export function createUI(deps) {
       }),
       button("Lobby", "btn-ghost", () => deps.onQuit()),
     );
-    card.append(place, summary, coins, luck, board, actions);
+    card.append(place, team, summary, stats, coins, luck, board, actions);
     rootNode.append(card);
-    return { root: rootNode, place, summary, coins, luck, board };
+    return { root: rootNode, place, team, summary, stats, coins, luck, board };
   }
 
   function syncHud(state) {
@@ -1199,7 +1258,13 @@ export function createUI(deps) {
     hud.face.textContent = local.alive ? "P" : "x";
     const seconds = Math.max(0, Math.ceil(state.timeLeft));
     hud.timer.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-    hud.objective.textContent = state.phase === "ended" ? "Match over" : `First to ${state.killLimit}`;
+    if (state.phase === "ended") hud.objective.textContent = "Match over";
+    else if (state.teams) {
+      const pink = state.players.reduce((sum, player) => sum + (player.team === 0 ? player.kills : 0), 0);
+      const blue = state.players.reduce((sum, player) => sum + (player.team === 1 ? player.kills : 0), 0);
+      hud.objective.textContent = `Pink ${pink} · Blue ${blue} · first to ${state.killLimit}`;
+    } else if (state.mode === "race") hud.objective.textContent = `Race to ${state.killLimit}`;
+    else hud.objective.textContent = `First to ${state.killLimit}`;
     hud.slotBtns.forEach((chip, index) => {
       const slot = local.slots && local.slots[index];
       chip.hidden = !slot;
@@ -1275,10 +1340,13 @@ export function createUI(deps) {
       hud.respawn.classList.remove("shield");
     }
 
-    const ranked = [...state.players].sort((a, b) => b.kills - a.kills || b.damage - a.damage);
+    const ranked = [...state.players].sort((a, b) => {
+      if (state.teams && a.team !== b.team) return a.team - b.team;
+      return b.kills - a.kills || b.damage - a.damage;
+    });
     hud.score.replaceChildren();
     for (const player of ranked) {
-      const row = el("li", player.isLocal ? "me" : "");
+      const row = el("li", `${player.isLocal ? "me" : ""} ${state.teams ? `team-${player.team}` : ""}`.trim());
       row.append(el("span", null, player.name), el("b", null, String(player.kills)));
       hud.score.append(row);
     }
@@ -1298,6 +1366,8 @@ export function createUI(deps) {
       }
       node.classList.toggle("hidden", !plate.visible || !plate.alive);
       node.classList.toggle("me", plate.isLocal);
+      node.classList.toggle("team-0", plate.team === 0);
+      node.classList.toggle("team-1", plate.team === 1);
       node.style.transform = `translate(${plate.x}px, ${plate.y}px)`;
       node.querySelector(".np-name").textContent = plate.name;
       node.querySelector(".np-bar div").style.width = `${Math.max(0, plate.health / plate.maxHealth) * 100}%`;
@@ -1360,26 +1430,75 @@ export function createUI(deps) {
     setTimeout(() => row.remove(), 4600);
   }
 
+  let resultsFrame = 0;
+
   function showResults(reward) {
+    cancelAnimationFrame(resultsFrame);
+    const mode = MODES[reward.mode] || MODES.ffa;
     results.place.textContent = placeLabel(reward.place);
-    results.summary.textContent = `${reward.kills} pops · ${reward.deaths} falls · ${reward.damage} damage`;
-    results.coins.textContent = `+${reward.coins} Popcoins`;
+    if (reward.teams) {
+      const score = `${reward.myTeamScore}–${reward.enemyScore}`;
+      results.team.textContent = reward.teamWon
+        ? `Your team won ${score}`
+        : reward.teamTied
+          ? `Teams tied ${score}`
+          : `The other team won ${reward.enemyScore}–${reward.myTeamScore}`;
+    } else {
+      results.team.textContent = `${mode.label} · ${mode.blurb}`;
+    }
+    results.summary.textContent = reward.bestStreak > 1 ? `Best streak ${reward.bestStreak}` : "Clean round";
+    const figures = [
+      ["Pops", reward.kills],
+      ["Falls", reward.deaths],
+      ["Damage", reward.damage],
+    ];
+    results.stats.replaceChildren();
+    const valueNodes = figures.map(([label]) => {
+      const cell = el("div", "results-stat");
+      const value = el("b", null, "0");
+      cell.append(value, el("span", null, label));
+      results.stats.append(cell);
+      return value;
+    });
     results.luck.textContent = `Luck meter ${Math.round(save.luckMeter || 0)} / 100`;
     results.board.replaceChildren();
     reward.ranked.forEach((player, index) => {
-      const row = el("li", player.isLocal ? "me" : "");
+      const row = el("li", `${player.isLocal ? "me" : ""} ${reward.teams ? `team-${player.team}` : ""}`.trim());
+      const tag = reward.teams ? (player.team === 0 ? "Pink" : "Blue") : "";
       row.append(
-        el("span", null, `${index + 1}. ${player.name}`),
+        el("span", null, `${index + 1}. ${player.name}${tag ? ` · ${tag}` : ""}`),
         el("b", null, `${player.kills} / ${player.deaths}`),
       );
       results.board.append(row);
     });
     results.root.classList.remove("hidden");
-    results.root.classList.toggle("victory", reward.place === 1);
+    results.root.classList.toggle("victory", reward.place === 1 || reward.teamWon);
     hud.aim.classList.add("hidden");
+    const paint = (t) => {
+      valueNodes.forEach((node, index) => {
+        node.textContent = String(Math.round(figures[index][1] * t));
+      });
+      results.coins.textContent = `+${Math.round(reward.coins * t)} Popcoins`;
+      results.coins.classList.toggle("popping", t > 0 && t < 1);
+    };
+    if (reduceMotion) {
+      paint(1);
+      return;
+    }
+    const start = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / 900);
+      const eased = 1 - (1 - t) ** 3;
+      paint(eased);
+      if (t < 1) resultsFrame = requestAnimationFrame(step);
+      else results.coins.classList.remove("popping");
+    };
+    resultsFrame = requestAnimationFrame(step);
   }
 
   function hideResults() {
+    cancelAnimationFrame(resultsFrame);
+    results.coins.classList.remove("popping");
     results.root.classList.add("hidden");
   }
 
