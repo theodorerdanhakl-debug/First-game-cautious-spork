@@ -46,10 +46,14 @@ function hasLos(player, target, obstacles) {
 }
 
 function preferredRange(weapon) {
-  if ((weapon.pellets || 1) > 1) return 6.5;
+  if ((weapon.pellets || 1) > 1 && weapon.kind === "hitscan") return 6.5;
+  if (weapon.kind === "boomerang") return 9;
+  if (weapon.fireMode === "charge") return 14;
+  if ((weapon.range || 40) >= 60) return 18;
+  if (weapon.overheat) return 8;
   if (weapon.kind === "projectile" && (weapon.splashRadius || 0) > 4) return 13;
   if (weapon.kind === "projectile") return 11;
-  if (weapon.fireMode === "auto") return 12;
+  if (weapon.fireMode === "auto" || weapon.fireMode === "burst") return 12;
   return 10;
 }
 
@@ -128,6 +132,8 @@ export function thinkBot(brain, player, state, arena, dt, difficulty, rng) {
     shootHeld: false,
     dashEdge: false,
     reloadEdge: false,
+    swapEdge: false,
+    slot: -1,
     yaw: player.yaw,
     pitch: player.pitch,
   };
@@ -200,15 +206,33 @@ export function thinkBot(brain, player, state, arena, dt, difficulty, rng) {
   if (weapon.id === "party-popper" && dist < 6.2) allowRange = false;
   const linedUp = brain.los && aimError < tolerance && allowRange;
 
-  if (player.ammo <= 0 && player.reloadIn <= 0) command.reloadEdge = true;
-  if (linedUp && player.reloadIn <= 0 && player.ammo > 0) {
-    if (weapon.fireMode === "auto") command.shootHeld = true;
+  const otherIndex = player.slot === 0 ? 1 : 0;
+  const holster = player.slots && player.slots[otherIndex];
+  if (
+    holster
+    && (player.reloadIn > 0.3 || player.overheatIn > 0.3)
+    && holster.ammo > 0
+    && holster.reloadIn <= 0
+    && (holster.overheatIn || 0) <= 0
+  ) {
+    command.swapEdge = true;
+  }
+  if (!weapon.overheat && player.ammo <= 0 && player.reloadIn <= 0) command.reloadEdge = true;
+  const cooling = player.reloadIn > 0 || player.overheatIn > 0;
+  if (linedUp && !cooling && (weapon.overheat || player.ammo > 0)) {
+    if (weapon.fireMode === "charge") {
+      const goal = (weapon.chargeTime || 0.8) * 0.92;
+      if ((player.charge || 0) < goal) command.shootHeld = true;
+    } else if (weapon.fireMode === "auto") command.shootHeld = true;
     else command.shootEdge = true;
   }
 
   const recentlyHit = state.elapsed - (player.lastHurt ?? -10) < 0.4;
   const threat = projectileThreat(player, state);
-  if (player.dashCd <= 0 && brain.dodgeCd <= 0 && (recentlyHit || threat) && rng() < difficulty.dodge) {
+  const canDash = (player.dashChargesMax || 1) > 1
+    ? player.dashCharges > 0 && (player.dashLock || 0) <= 0
+    : player.dashCd <= 0;
+  if (canDash && brain.dodgeCd <= 0 && (recentlyHit || threat) && rng() < difficulty.dodge) {
     command.dashEdge = true;
     command.moveX = brain.strafe || 1;
     command.moveZ = threat ? -0.25 : 0.15;

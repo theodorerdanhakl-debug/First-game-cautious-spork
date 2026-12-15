@@ -79,6 +79,9 @@ const ui = createUI({
   onAim() {
     if (!touch) input.requestLock();
   },
+  onSlot(index) {
+    input.pressSlot(index);
+  },
   onReset() {
     const fresh = resetSave();
     for (const key of Object.keys(save)) delete save[key];
@@ -110,6 +113,10 @@ ui.nodes.dash.addEventListener("pointerdown", (event) => {
 ui.nodes.reload.addEventListener("pointerdown", (event) => {
   event.preventDefault();
   input.pressReload();
+});
+ui.nodes.swap.addEventListener("pointerdown", (event) => {
+  event.preventDefault();
+  input.pressSwap();
 });
 
 window.addEventListener("pointerdown", () => audio.unlock(), { once: true });
@@ -147,6 +154,8 @@ function frame(now) {
       shootHeld: raw.shootHeld,
       dashEdge: raw.dashEdge,
       reloadEdge: raw.reloadEdge,
+      swapEdge: raw.swapEdge,
+      slot: raw.slot,
     });
     renderer.syncMatch(match.state, dt, save.settings);
     present(match.state);
@@ -240,6 +249,8 @@ function present(state) {
       audio.play("dash");
     } else if (event.type === "reload" && event.local) {
       audio.play("reload");
+    } else if (event.type === "swap" && event.local) {
+      audio.play("ui");
     } else if (event.type === "reloaded" && event.local) {
       audio.play("reloaded");
     } else if (event.type === "countdown") {
@@ -339,15 +350,19 @@ function buildBotRoster(setup) {
     isBot: false,
     characterId: setup.characterId,
     weaponId: setup.weaponId,
+    weaponId2: setup.weaponId2,
   }];
   for (let i = 0; i < setup.bots; i += 1) {
+    const primary = WEAPONS[(i + 1) % WEAPONS.length];
+    const second = WEAPONS[(i + 4) % WEAPONS.length];
     roster.push({
       id: `bot-${i}`,
       name: BOT_NAMES[i % BOT_NAMES.length],
       isLocal: false,
       isBot: true,
       characterId: CHARACTERS[(i + 1) % CHARACTERS.length].id,
-      weaponId: WEAPONS[(i + 1) % WEAPONS.length].id,
+      weaponId: primary.id,
+      weaponId2: second.id === primary.id ? undefined : second.id,
     });
   }
   return roster;
@@ -366,6 +381,7 @@ function rosterFromRoom(room) {
     weaponId: player.isLocal
       ? save.settings.weaponId
       : WEAPONS[index % WEAPONS.length].id,
+    weaponId2: player.isLocal ? save.settings.weaponId2 : WEAPONS[(index + 3) % WEAPONS.length].id,
   }));
   let n = 0;
   while (roster.length < room.maxPlayers && n < 12) {

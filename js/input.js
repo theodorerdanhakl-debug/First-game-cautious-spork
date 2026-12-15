@@ -8,6 +8,8 @@ export function createInput(canvas) {
   let shootHeld = false;
   let dashEdge = false;
   let reloadEdge = false;
+  let swapEdge = false;
+  let slot = -1;
   let joyX = 0;
   let joyY = 0;
   let enabled = false;
@@ -24,6 +26,9 @@ export function createInput(canvas) {
     keys.add(event.code);
     if (event.code === "ShiftLeft" || event.code === "ShiftRight") dashEdge = true;
     if (event.code === "KeyR") reloadEdge = true;
+    if (event.code === "KeyQ") swapEdge = true;
+    if (event.code === "Digit1") slot = 0;
+    if (event.code === "Digit2") slot = 1;
     if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.code)) {
       event.preventDefault();
     }
@@ -77,6 +82,8 @@ export function createInput(canvas) {
       shootHeld,
       dashEdge,
       reloadEdge,
+      swapEdge,
+      slot,
       locked: document.pointerLockElement === canvas,
     };
     lookX = 0;
@@ -84,6 +91,8 @@ export function createInput(canvas) {
     shootEdge = false;
     dashEdge = false;
     reloadEdge = false;
+    swapEdge = false;
+    slot = -1;
     return packet;
   }
 
@@ -195,6 +204,12 @@ export function createInput(canvas) {
     },
     pressReload() {
       reloadEdge = true;
+    },
+    pressSwap() {
+      swapEdge = true;
+    },
+    pressSlot(index) {
+      slot = index;
     },
     dispose() {
       for (const fn of unbind) fn();
