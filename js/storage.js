@@ -14,6 +14,11 @@ export function defaultSave() {
     ownedCharacters: ["pip"],
     pity: {},
     freeRolls: {},
+    shards: {},
+    levels: {},
+    history: [],
+    luckMeter: 0,
+    charmUntil: 0,
     modifiers: { luck: 0 },
     stats: { matches: 0, wins: 0, kills: 0, pulls: 0 },
     settings: {
@@ -69,9 +74,86 @@ export function normalizeSave(raw) {
   if (!["low", "medium", "high"].includes(save.settings.quality)) save.settings.quality = "high";
   save.settings.bots = Math.round(clampSetting(save.settings.bots, 1, 7, 5));
   save.modifiers = { luck: clampSetting(save.modifiers && save.modifiers.luck, 0, 1, 0) };
-  if (!save.pity || typeof save.pity !== "object") save.pity = {};
-  if (!save.freeRolls || typeof save.freeRolls !== "object") save.freeRolls = {};
+  save.luckMeter = Math.round(clampSetting(raw && raw.luckMeter, 0, 100, 0));
+  save.charmUntil = Math.max(0, Math.floor(Number(raw && raw.charmUntil) || 0));
+  save.pity = cleanPity(raw && raw.pity);
+  save.freeRolls = cleanFreeRolls(raw && raw.freeRolls);
+  save.shards = cleanNumberMap(raw && raw.shards);
+  save.levels = cleanLevels(raw && raw.levels);
+  save.history = cleanHistory(raw && raw.history);
   return save;
+}
+
+function cleanPity(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [id, value] of Object.entries(raw)) {
+    if (!value || typeof value !== "object") continue;
+    out[id] = {
+      sinceEpic: Math.max(0, Math.floor(Number(value.sinceEpic) || 0)),
+      sinceLegendary: Math.max(0, Math.floor(Number(value.sinceLegendary) || 0)),
+      sinceMythic: Math.max(0, Math.floor(Number(value.sinceMythic) || 0)),
+      total: Math.max(0, Math.floor(Number(value.total) || 0)),
+    };
+  }
+  return out;
+}
+
+function cleanFreeRolls(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [id, value] of Object.entries(raw)) {
+    if (!value || typeof value !== "object") continue;
+    const day = typeof value.day === "string" ? value.day.slice(0, 10) : "";
+    out[id] = {
+      day,
+      used: Math.max(0, Math.floor(Number(value.used) || 0)),
+      streak: Math.max(1, Math.floor(Number(value.streak) || 1)),
+    };
+  }
+  return out;
+}
+
+function cleanNumberMap(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [id, value] of Object.entries(raw)) {
+    const number = Math.floor(Number(value) || 0);
+    if (number > 0) out[id] = number;
+  }
+  return out;
+}
+
+function cleanLevels(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [id, value] of Object.entries(raw)) {
+    const number = Math.floor(Number(value) || 1);
+    out[id] = Math.max(1, Math.min(5, number));
+  }
+  return out;
+}
+
+function cleanHistory(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object" || typeof entry.name !== "string") continue;
+    out.push({
+      at: typeof entry.at === "string" ? entry.at : "",
+      bannerId: entry.bannerId || "",
+      bannerName: entry.bannerName || "",
+      id: entry.id || "",
+      type: entry.type === "character" ? "character" : "weapon",
+      name: entry.name,
+      rarity: entry.rarity || "common",
+      duplicate: !!entry.duplicate,
+      shards: Math.max(0, Math.floor(Number(entry.shards) || 0)),
+      level: Math.max(1, Math.min(5, Math.floor(Number(entry.level) || 1))),
+    });
+    if (out.length >= 40) break;
+  }
+  return out;
 }
 
 function uniqueOwned(list, fallback, lookup) {

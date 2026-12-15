@@ -288,6 +288,7 @@ button { cursor: pointer; }
 .pick.rarity-rare, .locker-card.rarity-rare { background: #e7f3ff; border-color: #1d62c2; }
 .pick.rarity-epic, .locker-card.rarity-epic { background: #e5fff3; border-color: #0f8a52; }
 .pick.rarity-legendary, .locker-card.rarity-legendary { background: linear-gradient(160deg, #fff6c8, #f4e4ff); border-color: #8a4ad4; }
+.pick.rarity-mythic, .locker-card.rarity-mythic { background: linear-gradient(160deg, #ffe9f6, #fff6c8 42%, #ffd0f0); border-color: #c43b8a; }
 .pick.rarity-common, .locker-card.rarity-common { background: #f7f1e6; border-color: #8d7560; }
 .locker-card.locked .swatch { filter: grayscale(1); opacity: 0.72; }
 .locker-card.owned { box-shadow: 0 5px 0 var(--ink); }
@@ -298,6 +299,7 @@ button { cursor: pointer; }
 .rarity-rare em { color: #1d62c2; }
 .rarity-epic em { color: #148254; }
 .rarity-legendary em { color: #8a4ad4; }
+.rarity-mythic em { color: #c43b8a; }
 .pick.selected { background: var(--yellow); }
 
 .slider-label, .set-row, .check { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
@@ -387,9 +389,52 @@ button { cursor: pointer; }
 .rate-fill.rarity-rare { background: var(--blue); }
 .rate-fill.rarity-epic { background: var(--mint); }
 .rate-fill.rarity-legendary { background: linear-gradient(90deg, var(--yellow), var(--purple)); }
+.rate-fill.rarity-mythic { background: linear-gradient(90deg, var(--pink), var(--yellow)); }
 .pity-line { display: flex; gap: 8px; flex-wrap: wrap; }
 .pity-line span, .pool-line { background: #fff; border: 3px solid var(--ink); border-radius: 12px; padding: 6px 8px; margin: 0 0 6px; }
-.balance-line { margin: 0; }
+.balance-line, .streak-line, .featured-line { margin: 0; }
+.banner-tabs, .roll-row, .charm-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; width: 100%; }
+.banner-tab {
+  border: 3px solid var(--ink);
+  background: #fff;
+  border-radius: 14px;
+  padding: 8px 10px;
+}
+.banner-tab.on { background: var(--yellow); }
+.luck-meter {
+  width: min(320px, 100%);
+  display: grid;
+  gap: 4px;
+}
+.luck-track {
+  height: 18px;
+  border: 3px solid var(--ink);
+  border-radius: 999px;
+  background: #fff;
+  overflow: hidden;
+}
+.luck-track div {
+  height: 100%;
+  width: 0;
+  background: linear-gradient(90deg, var(--yellow), var(--pink));
+}
+.charm-row { align-items: center; }
+.drop-table, .history-list { display: flex; flex-direction: column; gap: 6px; }
+.drop-row, .history-row {
+  display: grid;
+  grid-template-columns: 18px 1fr auto;
+  gap: 8px;
+  align-items: center;
+  background: #fff;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  padding: 6px 8px;
+}
+.drop-row .pip { width: 14px; height: 14px; border: 2px solid var(--ink); border-radius: 6px; display: block; }
+.drop-row.featured { background: #fff6c8; }
+.history-row { grid-template-columns: 1.2fr 1.4fr auto auto; }
+.history-row em { font-style: normal; }
+.results-luck { margin: 0; }
 
 .gacha-overlay, .overlay {
   position: absolute;
@@ -430,13 +475,18 @@ button { cursor: pointer; }
   gap: 6px;
 }
 .reveal-card::before {
-  content: "";
+  content: attr(data-mark);
   width: 84px;
   height: 84px;
   border-radius: 24px;
   border: 4px solid var(--ink);
   background: var(--reveal, var(--yellow));
   margin-bottom: 8px;
+  display: grid;
+  place-items: center;
+  font-family: "Lilita One", sans-serif;
+  font-size: 40px;
+  color: var(--ink);
 }
 .tier-rare .reveal-card { background: #e7f4ff; }
 .tier-epic .reveal-card { background: #e9ffe8; }
@@ -444,6 +494,42 @@ button { cursor: pointer; }
   background: linear-gradient(160deg, #ffe14a, #ffd0e0 45%, #e6d4ff);
   animation: pop 0.45s cubic-bezier(0.2, 1.4, 0.3, 1);
 }
+.tier-mythic .reveal-card {
+  background: linear-gradient(165deg, #fff 0%, #ffe14a 28%, #ff8ad4 68%, #fff6c8 100%);
+  animation: mythicPop 0.7s cubic-bezier(0.15, 1.7, 0.3, 1);
+}
+.gacha-overlay.wash-common { background: #e7d3b0; }
+.gacha-overlay.wash-rare { background: #4c9bff; }
+.gacha-overlay.wash-epic { background: #3ddc97; }
+.gacha-overlay.wash-legendary { background: radial-gradient(circle at 50% 40%, #ffe14a, #b388ff 68%); }
+.gacha-overlay.wash-mythic { background: radial-gradient(circle at 50% 42%, #ffe14a 0, #ff5d8f 36%, #2a1038 76%); }
+.gacha-overlay.phase-shake { animation: washPulse 0.28s ease-in-out infinite; }
+.tension-legendary .reveal-crate { animation-duration: 0.12s; }
+.tension-mythic .reveal-crate { animation-duration: 0.08s; }
+.celebrate-legendary .reveal-card { box-shadow: 0 0 0 8px #b388ff, 0 12px 0 var(--ink); }
+.celebrate-mythic .reveal-card { box-shadow: 0 0 0 10px #ffe14a, 0 0 0 18px #ff5d8f, 0 12px 0 var(--ink); }
+.reveal-strip {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 96px;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+}
+.reveal-pip {
+  width: 86px;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  background: #fff;
+  padding: 4px 6px;
+  text-align: center;
+}
+.reveal-pip strong, .reveal-pip em { display: block; font-style: normal; }
+.reveal-pip strong { font-size: 12px; }
+.reveal-pip em { font-size: 11px; }
 .reveal-rarity { letter-spacing: 0.14em; text-transform: uppercase; }
 .reveal-name { font-size: 42px; }
 .gacha-overlay .btn { position: absolute; bottom: 28px; z-index: 3; }
@@ -707,24 +793,45 @@ body.is-touch .touch-controls { display: block; }
 .place { font-size: 72px; }
 .results-coins { font-family: "Lilita One", sans-serif; font-size: 28px; background: var(--yellow); border: 4px solid var(--ink); border-radius: 16px; padding: 6px 12px; }
 .overlay.victory .place { color: var(--pink); }
+#boot-error[hidden] { display: none !important; }
 #boot-error {
   position: fixed;
+  top: 16px;
   left: 16px;
   right: 16px;
-  bottom: 16px;
-  z-index: 9;
+  z-index: 30;
+  max-height: min(46vh, 320px);
+  overflow: auto;
+  white-space: pre-wrap;
   background: #fff;
+  color: var(--ink);
   border: 4px solid var(--ink);
-  padding: 12px;
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+  padding: 12px 14px;
+  font-family: ui-monospace, "Cascadia Code", monospace;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.35;
+  pointer-events: auto;
 }
 
 @keyframes shake {
-  25% { transform: rotate(-3deg) translateX(-2px); }
-  75% { transform: rotate(3deg) translateX(2px); }
+  25% { transform: rotate(-8deg) translate(-8px, 3px); }
+  75% { transform: rotate(8deg) translate(8px, -3px); }
 }
 @keyframes pop {
   0% { transform: scale(0.4) rotate(-6deg); }
   100% { transform: scale(1) rotate(0); }
+}
+@keyframes mythicPop {
+  0% { transform: scale(0.2) rotate(-10deg); }
+  55% { transform: scale(1.16) rotate(4deg); }
+  100% { transform: scale(1) rotate(0); }
+}
+@keyframes washPulse {
+  0%, 100% { filter: saturate(1) brightness(1); }
+  50% { filter: saturate(1.45) brightness(1.18); }
 }
 @keyframes fall {
   to { transform: translateY(100vh) rotate(180deg); opacity: 0.2; }
@@ -771,5 +878,5 @@ body.is-touch .touch-controls { display: block; }
 
 @media (prefers-reduced-motion: reduce) {
   .btn, .mode-card, .teaser, .health-fill { transition: none; }
-  .phase-shake .reveal-crate, .health-card.low, .bit, .floater, .streak-banner, .dash-meter.ready, .crosshair { animation: none; }
+  .phase-shake .reveal-crate, .gacha-overlay.phase-shake, .tier-mythic .reveal-card, .health-card.low, .bit, .floater, .streak-banner, .dash-meter.ready, .crosshair { animation: none; }
 }

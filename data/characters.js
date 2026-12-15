@@ -161,6 +161,26 @@ export const CHARACTERS = [
     },
     dash: { style: "slide", label: "Double", hop: 5, charges: 2, gap: 0.34 },
   },
+  {
+    id: "cosmo",
+    name: "Cosmo",
+    rarity: "mythic",
+    tagline: "Blinks twice and shrugs off the first sparkle.",
+    speed: 7.4,
+    health: 110,
+    dashSpeed: 26,
+    dashTime: 0.16,
+    dashCooldown: 2.4,
+    proportions: { width: 1, height: 1.06 },
+    colors: { body: "#FF7AD9", belly: "#FFF6C8", accent: "#7AF0FF" },
+    perk: {
+      name: "Starlight",
+      blurb: "A longer spawn shield, and hits land a little softer.",
+      spawnShield: 0.35,
+      resist: 0.08,
+    },
+    dash: { style: "blink", label: "Twin Blink", hop: 0, invuln: 0.08, charges: 2, gap: 0.4 },
+  },
 ];
 
 const BY_ID = new Map(CHARACTERS.map((character) => [character.id, character]));
