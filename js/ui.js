@@ -2,15 +2,27 @@
  * Every screen and the in-match HUD. Gameplay stays in js/game.js;
  * this file only draws DOM and reports button presses.
  */
-import { BANNERS, RARITY_LABEL, getBanner } from "../data/banners.js";
+import { BANNERS, RARITY_LABEL, RARITY_ORDER, getBanner } from "../data/banners.js";
 import { CHARACTERS, characterStats, getCharacter } from "../data/characters.js";
 import { WEAPONS, getWeapon, weaponStats } from "../data/weapons.js";
 import { DIFFICULTIES, MATCH } from "../data/match.js";
-import { performPull, freeRollsLeft, effectiveRates, getPity, catalog } from "./gacha.js";
+import {
+  CHARM_COST,
+  buyCharm,
+  charmMinutes,
+  dropTable,
+  freeRollsLeft,
+  freeStreak,
+  getPity,
+  itemLevel,
+  performRolls,
+  quoteRoll,
+  shardsToNext,
+} from "./gacha.js";
 import { placeLabel } from "./rewards.js";
 import { sanitizeName } from "./storage.js";
 
-const RARITY_RANK = { common: 0, rare: 1, epic: 2, legendary: 3 };
+const RARITY_RANK = { common: 0, rare: 1, epic: 2, legendary: 3, mythic: 4 };
 
 export function createUI(deps) {
   const { save, audio, network } = deps;
@@ -20,6 +32,7 @@ export function createUI(deps) {
   let gachaTimers = [];
   let resetArmed = false;
   let editingWeapon = "primary";
+  let bannerId = "party-crate";
   const killRows = [];
 
   const toast = el("div", "toast");
@@ -38,6 +51,8 @@ export function createUI(deps) {
   buildBrowser();
   buildRoom();
   buildGacha();
+  buildRates();
+  buildHistory();
   buildLoadout();
   buildCollection();
   buildSettings();
@@ -46,6 +61,8 @@ export function createUI(deps) {
     for (const [id, node] of screens) node.classList.toggle("hidden", id !== name);
     screenRoot.classList.toggle("hidden", !screens.has(name));
     if (name === "gacha") refreshGacha();
+    if (name === "gacha-rates") refreshRates();
+    if (name === "gacha-history") refreshHistory();
     if (name === "collection") refreshCollection();
     if (name === "loadout") refreshLoadout();
     if (name === "bots") refreshBots();
@@ -137,7 +154,7 @@ export function createUI(deps) {
     const side = el("div", "side-grid");
     const crate = el("button", "teaser teaser-crate");
     crate.type = "button";
-    crate.append(el("div", "kicker", "Party Crate"), el("div", "teaser-title", "Roll for fighters and blasters"), el("p", null, "100 Popcoins a pull. Pity is posted on the banner."));
+    crate.append(el("div", "kicker", "Party Crate"), el("div", "teaser-title", "Roll for fighters and blasters"), el("p", null, "Three banners. Pity, charm, and the luck meter are on the table."));
     crate.addEventListener("click", () => {
       audio.play("ui");
       show("gacha");
@@ -281,7 +298,7 @@ export function createUI(deps) {
       owned: save.ownedCharacters.includes(character.id),
       selected: save.settings.characterId === character.id,
       kind: "Fighter",
-      detail: characterStats(character),
+      detail: `${characterStats(character)} · ${levelNote("character", character.id)}`,
       onPick: () => {
         save.settings.characterId = character.id;
         deps.persist();
@@ -294,7 +311,7 @@ export function createUI(deps) {
       owned: save.ownedWeapons.includes(weapon.id),
       selected: activeId === weapon.id,
       kind: "Blaster",
-      detail: weaponStats(weapon),
+      detail: `${weaponStats(weapon)} · ${levelNote("weapon", weapon.id)}`,
       onPick: () => assignWeapon(weapon.id),
     })));
     for (const node of slotSeg.children) node.classList.toggle("on", node.dataset.id === editingWeapon);
@@ -507,70 +524,158 @@ export function createUI(deps) {
     const screen = el("section", "screen");
     const panel = el("div", "panel panel-wide gacha-panel");
     panel.append(panelHeader("Party Crate", "lobby"));
+    const tabs = el("div", "banner-tabs");
+    for (const banner of BANNERS) {
+      const tab = el("button", "banner-tab", banner.name);
+      tab.type = "button";
+      tab.dataset.id = banner.id;
+      tab.addEventListener("click", () => {
+        audio.play("ui");
+        bannerId = banner.id;
+        refreshGacha();
+      });
+      tabs.append(tab);
+    }
     const layout = el("div", "gacha-layout");
     const stage = el("div", "gacha-stage");
     stage.append(el("div", "crate-art"), el("h3", "banner-name", "Party Crate"), el("p", "banner-blurb", ""));
-    const roll = button("Roll · 100", "btn-xl roll-btn", () => doRoll());
+    const featured = el("p", "featured-line");
+    const meter = el("div", "luck-meter");
+    const meterTrack = el("div", "luck-track");
+    const meterFill = el("div");
+    meterTrack.append(meterFill);
+    const meterLabel = el("span", "luck-label", "Luck 0 / 100");
+    meter.append(meterLabel, meterTrack);
+    const charm = el("div", "charm-row");
+    const charmText = el("span", null, "No charm");
+    const charmBtn = button(`Charm · ${CHARM_COST}`, "btn-small", () => {
+      const result = buyCharm(save);
+      if (!result.ok) {
+        audio.play("deny");
+        showToast(result.reason);
+        return;
+      }
+      deps.persist();
+      setCurrency(save.currency);
+      refreshGacha();
+    });
+    charm.append(charmText, charmBtn);
+    const rolls = el("div", "roll-row");
+    const roll = button("Roll 1", "btn-xl roll-btn", () => doRoll(1));
+    const rollTen = button("Roll 10", "btn-xl", () => doRoll(10));
+    rolls.append(roll, rollTen);
     const balance = el("p", "balance-line");
-    stage.append(roll, balance);
+    const streak = el("p", "streak-line");
+    const links = el("div", "roll-row");
+    links.append(
+      button("Drop rates", "btn-small btn-ghost", () => show("gacha-rates")),
+      button("Roll history", "btn-small btn-ghost", () => show("gacha-history")),
+    );
+    stage.append(featured, meter, charm, rolls, balance, streak, links);
     const side = el("div", "gacha-side");
-    side.append(el("h3", null, "Drop rates"));
+    side.append(el("h3", null, "Next roll"));
     const rates = el("div", "rate-list");
     const pity = el("div", "pity-line");
-    const pool = el("div", "pool-list");
-    side.append(rates, pity, el("h3", null, "In the crate"), pool);
+    side.append(rates, pity, el("p", "hint", "These are the real odds of the next roll, with pity and boosts."));
     layout.append(stage, side);
-    panel.append(layout);
+    panel.append(tabs, layout);
     screen.append(panel);
     screenRoot.append(screen);
     screens.set("gacha", screen);
-    screen._bits = { roll, balance, rates, pity, pool, blurb: stage.querySelector(".banner-blurb") };
+    screen._bits = {
+      tabs,
+      roll,
+      rollTen,
+      balance,
+      rates,
+      pity,
+      streak,
+      featured,
+      meterFill,
+      meterLabel,
+      charmText,
+      charmBtn,
+      blurb: stage.querySelector(".banner-blurb"),
+      title: stage.querySelector(".banner-name"),
+    };
   }
 
   function refreshGacha() {
-    const banner = getBanner("party-crate");
+    const banner = getBanner(bannerId);
     const bits = screens.get("gacha")._bits;
-    bits.blurb.textContent = banner.blurb;
-    const rates = effectiveRates(banner, save.modifiers);
+    const table = dropTable(banner, save);
+    bits.title.textContent = table.featured ? table.featured.name : banner.name;
+    bits.blurb.textContent = table.featured ? table.featured.blurb : banner.blurb;
+    if (table.featured) {
+      const days = Math.max(0, Math.ceil((table.featured.endsAt - Date.now()) / 86400000));
+      bits.featured.textContent = days <= 1 ? "Featured set leaves tomorrow." : `Featured set leaves in ${days} days.`;
+    } else {
+      bits.featured.textContent = banner.kind === "weapon" ? "Weapons only." : "Standard banner.";
+    }
+    for (const tab of bits.tabs.children) tab.classList.toggle("on", tab.dataset.id === banner.id);
     bits.rates.replaceChildren();
-    for (const rarity of ["common", "rare", "epic", "legendary"]) {
+    for (const rarity of RARITY_ORDER) {
       const row = el("div", "rate-row");
       const label = el("span", null, RARITY_LABEL[rarity]);
       const track = el("div", "rate-track");
       const fill = el("div", `rate-fill rarity-${rarity}`);
-      fill.style.width = `${rates[rarity]}%`;
+      fill.style.width = `${Math.min(100, table.rates[rarity] || 0)}%`;
       track.append(fill);
-      const num = el("span", null, `${trimRate(rates[rarity])}%`);
+      const num = el("span", null, formatOdds(table.rates[rarity] || 0));
       row.append(label, track, num);
       bits.rates.append(row);
     }
     const pity = getPity(save, banner.id);
+    const spec = banner.pity;
     bits.pity.replaceChildren(
-      el("span", null, `Epic pity ${pity.sinceEpic}/${banner.pity.epic}`),
-      el("span", null, `Legendary pity ${pity.sinceLegendary}/${banner.pity.legendary}`),
+      pityChip("Epic", pity.sinceEpic, spec.epic, spec.softEpic),
+      pityChip("Legendary", pity.sinceLegendary, spec.legendary, spec.softLegendary),
+      pityChip("Mythic", pity.sinceMythic, spec.mythic, spec.softMythic),
     );
+    const one = quoteRoll(banner, save, 1);
+    const ten = quoteRoll(banner, save, 10);
+    bits.roll.textContent = rollLabel(1, one);
+    bits.rollTen.textContent = rollLabel(10, ten);
+    bits.roll.disabled = !one.ok;
+    bits.rollTen.disabled = !ten.ok;
     const free = freeRollsLeft(banner, save);
-    if (free > 0) bits.roll.textContent = "Free roll";
-    else if (save.currency < banner.cost) bits.roll.textContent = `Need ${banner.cost}`;
-    else bits.roll.textContent = `Roll · ${banner.cost}`;
-    bits.roll.disabled = free <= 0 && save.currency < banner.cost;
+    const streak = freeStreak(banner, save);
     bits.balance.textContent = free > 0
-      ? `${free} free roll${free === 1 ? "" : "s"} today · ${save.currency} Popcoins`
+      ? `${free} free roll today · ${save.currency} Popcoins`
       : `${save.currency} Popcoins`;
-    const groups = { common: [], rare: [], epic: [], legendary: [] };
-    for (const item of catalog()) groups[item.rarity].push(item);
-    bits.pool.replaceChildren();
-    for (const rarity of ["legendary", "epic", "rare", "common"]) {
-      const line = el("p", "pool-line");
-      line.append(el("strong", null, `${RARITY_LABEL[rarity]}: `));
-      line.append(document.createTextNode(groups[rarity].map((item) => item.name).join(", ")));
-      bits.pool.append(line);
+    if ((banner.dailyFreeRolls || 0) <= 0) {
+      bits.streak.textContent = "No daily free roll on this banner.";
+    } else if (streak >= 7 && free > 0) {
+      bits.streak.textContent = `Daily streak ${streak}. The free roll is Rare or better.`;
+    } else if (streak > 1) {
+      bits.streak.textContent = `Daily streak ${streak}. The free roll is a little luckier.`;
+    } else {
+      bits.streak.textContent = "Daily streak 1. Come back tomorrow to grow it.";
     }
+    const meter = Math.round(save.luckMeter || 0);
+    bits.meterLabel.textContent = `Luck ${meter} / 100`;
+    bits.meterFill.style.width = `${meter}%`;
+    const minutes = charmMinutes(save);
+    bits.charmText.textContent = minutes > 0 ? `Charm up · ${minutes} min` : "Charm raises Rare odds";
+    bits.charmBtn.textContent = minutes > 0 ? "Extend charm" : `Charm · ${CHARM_COST}`;
+    bits.charmBtn.disabled = save.currency < CHARM_COST;
   }
 
-  function doRoll() {
-    const banner = BANNERS[0];
-    const result = performPull(save, banner);
+  function pityChip(name, since, hard, soft) {
+    const next = (since || 0) + 1;
+    const rising = soft && hard && next >= soft && next < hard;
+    return el("span", null, `${name} ${since || 0}/${hard}${rising ? " · rising" : ""}`);
+  }
+
+  function rollLabel(count, quote) {
+    if (quote.free > 0 && quote.currency === 0) return count === 1 ? "Free roll" : `Roll ${count} · free`;
+    if (!quote.ok) return `Need ${quote.currency}`;
+    return `Roll ${count} · ${quote.currency}`;
+  }
+
+  function doRoll(count) {
+    const banner = getBanner(bannerId);
+    const result = performRolls(save, banner, count);
     if (!result.ok) {
       audio.play("deny");
       showToast(result.reason);
@@ -593,69 +698,174 @@ export function createUI(deps) {
     const kind = el("div", "reveal-kind");
     const extra = el("div", "reveal-extra");
     card.append(rarity, name, kind, extra);
+    const strip = el("div", "reveal-strip hidden");
     const skip = button("Skip", "btn-small btn-ghost", () => finishReveal());
     const cont = button("Nice!", "btn-xl hidden", () => closeReveal());
     const confetti = el("div", "confetti");
-    rootNode.append(confetti, crate, card, skip, cont);
-    return { root: rootNode, crate, card, rarity, name, kind, extra, skip, cont, confetti };
+    rootNode.append(confetti, crate, card, strip, skip, cont);
+    return { root: rootNode, crate, card, rarity, name, kind, extra, strip, skip, cont, confetti };
   }
 
-  function playReveal(result) {
+  function playReveal(batch) {
     clearGachaTimers();
+    const pulls = batch.pulls || [batch];
+    const best = batch.best || pulls[0];
     const overlay = gachaShow.root;
-    overlay.className = "gacha-overlay";
+    overlay.className = `gacha-overlay wash-${best.item.rarity} tension-${best.item.rarity}`;
     gachaShow.card.classList.add("hidden");
     gachaShow.cont.classList.add("hidden");
+    gachaShow.strip.classList.add("hidden");
     gachaShow.skip.classList.remove("hidden");
     gachaShow.confetti.replaceChildren();
-    gachaShow.rarity.textContent = RARITY_LABEL[result.item.rarity];
-    gachaShow.name.textContent = result.item.name;
-    gachaShow.kind.textContent = result.item.type === "weapon" ? "Blaster" : "Fighter";
-    gachaShow.extra.textContent = result.duplicate
-      ? `Duplicate · +${result.coinsGained} Popcoins`
-      : "New!";
-    gachaShow.card.style.setProperty("--reveal", result.item.color);
-    overlay.classList.add(`tier-${result.item.rarity}`);
-    gachaShow._result = result;
+    gachaShow.rarity.textContent = RARITY_LABEL[best.item.rarity];
+    gachaShow.name.textContent = best.item.name;
+    gachaShow.kind.textContent = pulls.length > 1
+      ? `Best of ${pulls.length}`
+      : (best.item.type === "weapon" ? "Blaster" : "Fighter");
+    gachaShow.extra.textContent = pullExtra(best, pulls);
+    gachaShow.card.style.setProperty("--reveal", best.item.color);
+    gachaShow.card.dataset.mark = (RARITY_LABEL[best.item.rarity] || "?").slice(0, 1);
+    gachaShow._result = { pulls, best, shown: false };
     if (reduceMotion) {
       finishReveal();
       return;
     }
     overlay.classList.add("phase-shake");
-    const beats = result.item.rarity === "legendary" ? 8 : result.item.rarity === "epic" ? 6 : 4;
+    const beats = { common: 4, rare: 5, epic: 7, legendary: 10, mythic: 13 }[best.item.rarity] || 4;
+    let at = 140;
     for (let i = 0; i < beats; i += 1) {
-      later(() => audio.play("gachaTick"), 140 + i * (result.celebration === "legendary" ? 150 : 110));
+      const gap = Math.max(48, 150 - i * 9);
+      later(() => audio.play("gachaTick"), at);
+      at += gap;
     }
     later(() => {
       overlay.classList.remove("phase-shake");
       overlay.classList.add("phase-burst");
-    }, 180 + beats * 120);
-    later(() => finishReveal(), 520 + beats * 120);
+    }, at);
+    const hold = best.item.rarity === "mythic" || best.item.rarity === "legendary" ? 420 : 280;
+    later(() => finishReveal(), at + hold);
+  }
+
+  function pullExtra(pull, pulls) {
+    const line = pull.duplicate
+      ? `Duplicate · +${pull.shardsGained} shards${pull.leveled ? ` · level ${pull.level}` : ""}`
+      : "New!";
+    if (!pulls || pulls.length < 2) return line;
+    const dupes = pulls.filter((entry) => entry.duplicate).length;
+    return `${line} · ${dupes} duplicate${dupes === 1 ? "" : "s"} in the set`;
   }
 
   function finishReveal() {
     clearGachaTimers();
     const result = gachaShow._result;
-    if (!result) return;
+    if (!result || result.shown) return;
+    result.shown = true;
+    const best = result.best;
     gachaShow.root.classList.remove("phase-shake");
-    gachaShow.root.classList.add("phase-reveal");
+    gachaShow.root.classList.add("phase-reveal", `tier-${best.item.rarity}`);
+    if (best.item.rarity === "mythic" || best.item.rarity === "legendary") {
+      gachaShow.root.classList.add(`celebrate-${best.item.rarity}`);
+    }
     gachaShow.card.classList.remove("hidden");
     gachaShow.skip.classList.add("hidden");
     gachaShow.cont.classList.remove("hidden");
-    const rank = RARITY_RANK[result.item.rarity];
-    if (rank >= 1) spawnConfetti(rank >= 3 ? 48 : rank === 2 ? 32 : 18);
-    sting(result.item.rarity);
-    gachaShow._result = null;
+    fillStrip(result.pulls);
+    const rank = RARITY_RANK[best.item.rarity] || 0;
+    const confetti = { 1: 18, 2: 32, 3: 48, 4: 72 }[rank] || 0;
+    if (confetti) spawnConfetti(confetti);
+    audio.play(RARITY_ORDER.includes(best.item.rarity) ? best.item.rarity : "common");
   }
 
-  function sting(rarity) {
-    audio.play(rarity === "legendary" || rarity === "epic" || rarity === "rare" || rarity === "common" ? rarity : "common");
+  function fillStrip(pulls) {
+    gachaShow.strip.replaceChildren();
+    if (!pulls || pulls.length < 2) {
+      gachaShow.strip.classList.add("hidden");
+      return;
+    }
+    gachaShow.strip.classList.remove("hidden");
+    for (const pull of pulls) {
+      const pip = el("div", `reveal-pip rarity-${pull.item.rarity}`);
+      pip.append(el("strong", null, pull.item.name), el("em", null, RARITY_LABEL[pull.item.rarity]));
+      gachaShow.strip.append(pip);
+    }
   }
 
   function closeReveal() {
     gachaShow.root.classList.add("hidden");
+    gachaShow._result = null;
     setCurrency(save.currency);
     refreshGacha();
+  }
+
+  function buildRates() {
+    const screen = el("section", "screen");
+    const panel = el("div", "panel panel-wide");
+    panel.append(panelHeader("Drop rates", "gacha"));
+    const note = el("p", "hint");
+    const list = el("div", "drop-table");
+    panel.append(note, list);
+    screen.append(panel);
+    screenRoot.append(screen);
+    screens.set("gacha-rates", screen);
+    screen._bits = { note, list };
+  }
+
+  function refreshRates() {
+    const banner = getBanner(bannerId);
+    const table = dropTable(banner, save);
+    const bits = screens.get("gacha-rates")._bits;
+    const title = table.featured ? `${banner.name} · ${table.featured.name}` : banner.name;
+    const boosts = [];
+    if (table.modifiers.charm) boosts.push("charm");
+    if ((save.luckMeter || 0) > 0) boosts.push("luck meter");
+    if (table.modifiers.streakLuck > 0) boosts.push("streak");
+    if (table.modifiers.rareFloor) boosts.push("rare guarantee");
+    bits.note.textContent = `${title}. Odds for the next roll${boosts.length ? `, including ${boosts.join(", ")}` : ""}. Pity is included.`;
+    bits.list.replaceChildren();
+    for (const row of table.rows) {
+      const line = el("div", `drop-row${row.featured ? " featured" : ""}`);
+      const swatch = el("i", `pip rarity-${row.rarity}`);
+      swatch.style.background = row.color;
+      line.append(
+        swatch,
+        el("span", null, `${row.name}${row.featured ? " · featured" : ""}`),
+        el("b", null, formatOdds(row.percent)),
+      );
+      bits.list.append(line);
+    }
+  }
+
+  function buildHistory() {
+    const screen = el("section", "screen");
+    const panel = el("div", "panel panel-wide");
+    panel.append(panelHeader("Roll history", "gacha"));
+    const list = el("div", "history-list");
+    panel.append(list);
+    screen.append(panel);
+    screenRoot.append(screen);
+    screens.set("gacha-history", screen);
+    screen._bits = { list };
+  }
+
+  function refreshHistory() {
+    const list = screens.get("gacha-history")._bits.list;
+    const rows = save.history || [];
+    list.replaceChildren();
+    if (!rows.length) {
+      list.append(el("p", "hint", "No rolls yet. The crate remembers the last 40."));
+      return;
+    }
+    for (const entry of rows) {
+      const line = el("div", `history-row rarity-${entry.rarity}`);
+      const when = entry.at ? entry.at.slice(0, 16).replace("T", " ") : "";
+      line.append(
+        el("strong", null, entry.name),
+        el("span", null, `${RARITY_LABEL[entry.rarity] || entry.rarity} · ${entry.bannerName || "Crate"}`),
+        el("em", null, entry.duplicate ? `+${entry.shards} shards` : "New"),
+        el("small", null, when),
+      );
+      list.append(line);
+    }
   }
 
   function spawnConfetti(count) {
@@ -679,11 +889,19 @@ export function createUI(deps) {
     gachaTimers = [];
   }
 
+  function levelNote(type, id) {
+    const level = itemLevel(save, type, id);
+    const bank = (save.shards && save.shards[`${type}:${id}`]) || 0;
+    const cost = shardsToNext(level);
+    if (!cost) return `Lv ${level} max`;
+    return `Lv ${level} · ${bank}/${cost} shards`;
+  }
+
   function buildCollection() {
     const screen = el("section", "screen");
     const panel = el("div", "panel panel-wide");
     panel.append(panelHeader("Collection", "lobby"));
-    panel.append(el("p", "hint", "Owned cards are bright. Crate cards stay tinted by rarity and say In the crate."));
+    panel.append(el("p", "hint", "Owned cards are bright. Duplicates become shards and level the card up."));
     const fighters = el("div", "locker");
     const weapons = el("div", "locker");
     panel.append(el("h3", null, "Fighters"), fighters, el("h3", null, "Blasters"), weapons);
@@ -706,13 +924,14 @@ export function createUI(deps) {
     const meta = el("div", "card-meta");
     meta.append(el("em", null, RARITY_LABEL[item.rarity]), el("span", owned ? "own-flag" : "own-flag crate", owned ? "Owned" : "In the crate"));
     const stats = kind === "Fighter" ? characterStats(item) : weaponStats(item);
+    const type = kind === "Fighter" ? "character" : "weapon";
     const blurb = kind === "Fighter" && item.perk ? item.perk.blurb : item.tagline;
     card.append(
       swatch,
       el("strong", null, item.name),
       meta,
       el("p", null, owned ? blurb : `${kind} · ${blurb}`),
-      el("small", null, stats),
+      el("small", null, owned ? `${stats} · ${levelNote(type, item.id)}` : stats),
     );
     return card;
   }
@@ -953,6 +1172,7 @@ export function createUI(deps) {
     const place = el("div", "place", "1st");
     const summary = el("p", "results-summary");
     const coins = el("div", "results-coins");
+    const luck = el("p", "results-luck");
     const board = el("ol", "results-board");
     const actions = el("div", "row-actions");
     actions.append(
@@ -963,9 +1183,9 @@ export function createUI(deps) {
       }),
       button("Lobby", "btn-ghost", () => deps.onQuit()),
     );
-    card.append(place, summary, coins, board, actions);
+    card.append(place, summary, coins, luck, board, actions);
     rootNode.append(card);
-    return { root: rootNode, place, summary, coins, board };
+    return { root: rootNode, place, summary, coins, luck, board };
   }
 
   function syncHud(state) {
@@ -1144,6 +1364,7 @@ export function createUI(deps) {
     results.place.textContent = placeLabel(reward.place);
     results.summary.textContent = `${reward.kills} pops · ${reward.deaths} falls · ${reward.damage} damage`;
     results.coins.textContent = `+${reward.coins} Popcoins`;
+    results.luck.textContent = `Luck meter ${Math.round(save.luckMeter || 0)} / 100`;
     results.board.replaceChildren();
     reward.ranked.forEach((player, index) => {
       const row = el("li", player.isLocal ? "me" : "");
@@ -1227,4 +1448,10 @@ export function createUI(deps) {
 function trimRate(value) {
   const rounded = Math.round(value * 10) / 10;
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
+function formatOdds(value) {
+  if (value >= 10) return `${trimRate(value)}%`;
+  if (value >= 1) return `${value.toFixed(1)}%`;
+  return `${value.toFixed(2)}%`;
 }

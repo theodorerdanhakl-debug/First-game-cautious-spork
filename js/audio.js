@@ -23,8 +23,15 @@ export function createAudio() {
     if (typeof window === "undefined") return null;
     const Ctor = window.AudioContext || window.webkitAudioContext;
     if (!Ctor) return null;
-    if (!ctx) ctx = new Ctor();
-    if (ctx.state === "suspended") ctx.resume();
+    try {
+      if (!ctx) ctx = new Ctor();
+    } catch {
+      return null;
+    }
+    if (ctx.state === "suspended") {
+      const pending = ctx.resume();
+      if (pending && typeof pending.catch === "function") pending.catch(() => {});
+    }
     return ctx;
   }
 
@@ -132,6 +139,13 @@ export function createAudio() {
         blip({ freq, dur: 0.18, type: "triangle", volume: 0.15, slide: 20, delay: index * 0.08 });
       });
       blip({ noise: 0.25, noiseFreq: 1800, dur: 0.3, volume: 0.12, filter: "highpass", delay: 0.05 });
+    },
+    mythic: () => {
+      [523, 659, 784, 1046, 1318, 1568].forEach((freq, index) => {
+        blip({ freq, dur: 0.2, type: "triangle", volume: 0.16, slide: 40, delay: index * 0.07 });
+      });
+      blip({ noise: 0.45, noiseFreq: 2200, dur: 0.45, volume: 0.16, filter: "highpass", delay: 0.04 });
+      blip({ freq: 196, dur: 0.4, type: "sine", volume: 0.18, slide: -40, delay: 0.12 });
     },
   };
 

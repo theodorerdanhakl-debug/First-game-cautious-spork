@@ -6,6 +6,7 @@
 import { getCharacter } from "../data/characters.js";
 import { getArena } from "../data/arenas.js";
 import { getWeapon } from "../data/weapons.js";
+import { levelScale } from "./gacha.js";
 import { MATCH, PLAYER, getDifficulty } from "../data/match.js";
 import { applyBotAim, createBrain, thinkBot } from "./bots.js";
 import {
@@ -133,8 +134,8 @@ export function createMatch(options) {
       vy: 0,
       vz: 0,
       grounded: true,
-      health: character.health,
-      maxHealth: character.health,
+      health: Math.round(character.health * (entry.characterLevel ? levelScale(entry.characterLevel) : 1)),
+      maxHealth: Math.round(character.health * (entry.characterLevel ? levelScale(entry.characterLevel) : 1)),
       alive: true,
       respawnIn: 0,
       invuln: 0,
@@ -157,7 +158,10 @@ export function createMatch(options) {
       burstLeft: 0,
       charge: 0,
       slot: 0,
-      slots: [makeSlot(weapon), secondary && secondary.id !== weapon.id ? makeSlot(secondary) : null],
+      slots: [
+        makeSlot(weapon, entry.weaponLevel),
+        secondary && secondary.id !== weapon.id ? makeSlot(secondary, entry.weaponLevel2) : null,
+      ],
       kills: 0,
       streak: 0,
       deaths: 0,
@@ -174,9 +178,11 @@ export function createMatch(options) {
     if (player.isBot) brains.set(player.id, createBrain(rng));
   });
 
-  function makeSlot(weapon) {
+  function makeSlot(weapon, level) {
     return {
       weaponId: weapon.id,
+      damageScale: levelScale(level),
+      itemLevel: Math.max(1, Math.min(5, Math.round(Number(level) || 1))),
       ammo: weapon.overheat ? 1 : weapon.magazine,
       reloadIn: 0,
       reloadMax: weapon.reload || 1,
@@ -202,6 +208,7 @@ export function createMatch(options) {
     player.overheatMax = slot.overheatMax || 1.2;
     player.burstLeft = slot.burstLeft || 0;
     player.charge = slot.charge || 0;
+    player.damageScale = slot.damageScale || 1;
   }
 
   function saveSlot(player) {
@@ -235,7 +242,7 @@ export function createMatch(options) {
   function refillSlots(player) {
     for (const slot of player.slots || []) {
       if (!slot) continue;
-      const next = makeSlot(getWeapon(slot.weaponId));
+      const next = makeSlot(getWeapon(slot.weaponId), slot.itemLevel);
       Object.assign(slot, next);
     }
     applySlot(player, player.slots[player.slot] || player.slots[0]);
@@ -446,8 +453,8 @@ export function createMatch(options) {
       vy: dir.y * speed,
       vz: dir.z * speed,
       radius: weapon.projectileRadius || 0.25,
-      damage: weapon.damage * power,
-      splash: (weapon.splash || 0) * power,
+      damage: weapon.damage * (player.damageScale || 1) * power,
+      splash: (weapon.splash || 0) * (player.damageScale || 1) * power,
       splashRadius,
       selfSplash: weapon.selfSplash ?? 0.35,
       gravity: weapon.gravity || 0,
@@ -554,7 +561,7 @@ export function createMatch(options) {
         });
         if (confirmed.kind === "player" && confirmed.player) {
           const distance = Math.hypot(confirmed.player.x - player.x, confirmed.player.z - player.z);
-          let amount = weapon.damage * power * falloff(distance, weapon);
+          let amount = weapon.damage * (player.damageScale || 1) * power * falloff(distance, weapon);
           if (confirmed.head) amount *= (weapon.headshot || 1) * (perk.headshot || 1);
           const prev = hits.get(confirmed.player.id) || { amount: 0, head: false };
           prev.amount += amount;

@@ -20,6 +20,40 @@
   <canvas id="game-canvas"></canvas>
   <div id="app"></div>
   <p id="boot-error" hidden></p>
+  <script>
+    // Classic script, parsed before the module. Import failures and startup
+    // throws land here; a listener inside main.js never runs if the module dies.
+    (function () {
+      var box = document.getElementById("boot-error");
+      function textOf(error) {
+        if (!error) return "";
+        if (typeof error === "string") return error;
+        return error.stack || error.message || String(error);
+      }
+      function show(message) {
+        if (!box || !message) return;
+        box.hidden = false;
+        if (!box.textContent) box.textContent = message;
+        else if (box.textContent.indexOf(message) === -1) box.textContent += "\n\n" + message;
+      }
+      window.popshotReport = function (error) {
+        show(textOf(error));
+      };
+      window.addEventListener("error", function (event) {
+        var target = event.target;
+        if (target && target !== window && target.tagName === "SCRIPT") {
+          show("Failed to load " + (target.src || target.getAttribute("src") || "a script") + ".");
+          return;
+        }
+        var where = event.filename ? "\n" + event.filename + ":" + event.lineno + ":" + event.colno : "";
+        var stack = event.error && event.error.stack ? "\n" + event.error.stack : "";
+        show((event.message || "JavaScript error") + where + stack);
+      }, true);
+      window.addEventListener("unhandledrejection", function (event) {
+        show(textOf(event.reason) || "Unhandled promise rejection");
+      });
+    })();
+  </script>
   <script type="module" src="js/main.js"></script>
 </body>
 </html>

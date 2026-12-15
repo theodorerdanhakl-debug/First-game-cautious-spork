@@ -3,7 +3,17 @@
  * Run: node tests/smoke.mjs
  */
 import { createMatch } from "../js/game.js";
-import { performPull, effectiveRates, freeRollsLeft } from "../js/gacha.js";
+import {
+  performPull,
+  performRolls,
+  effectiveRates,
+  freeRollsLeft,
+  dropTable,
+  buyCharm,
+  grantMatchLuck,
+  itemLevel,
+  levelScale,
+} from "../js/gacha.js";
 import { getBanner } from "../data/banners.js";
 import { aimVector, rayCapsule, resolveCircle } from "../js/math.js";
 import { MockNetwork } from "../js/network.js";
@@ -181,16 +191,101 @@ const pitySave = defaultSave();
 pitySave.currency = 100;
 pitySave.pity["party-crate"] = { sinceLegendary: 49, sinceEpic: 0, total: 49 };
 const legendary = performPull(pitySave, banner, () => 0.99);
-assert(legendary.ok && legendary.item.rarity === "legendary", "pity 50 forces a legendary");
+assert(legendary.ok && (legendary.item.rarity === "legendary" || legendary.item.rarity === "mythic"), "pity 50 forces a legendary or better");
 assert(legendary.pity.sinceLegendary === 0, "legendary pity resets");
+
+const mythicSave = defaultSave();
+mythicSave.currency = 100;
+mythicSave.pity["party-crate"] = { sinceMythic: 89, sinceLegendary: 0, sinceEpic: 0, total: 89 };
+const mythic = performPull(mythicSave, banner, () => 0);
+assert(mythic.ok && mythic.item.rarity === "mythic", "mythic hard pity forces a mythic");
+assert(mythicSave.pity["blaster-rack"] === undefined, "pity stays on its own banner");
+
+const softened = effectiveRates(banner, { pity: { sinceLegendary: 45, sinceEpic: 0, sinceMythic: 0 } });
+const baseRates = effectiveRates(banner, { pity: { sinceLegendary: 0, sinceEpic: 0, sinceMythic: 0 } });
+assert(softened.legendary > baseRates.legendary, "soft pity raises the legendary rate near the guarantee");
 
 const broke = defaultSave();
 broke.currency = 0;
-assert(performPull(broke, banner).ok === false, "a broke save cannot roll");
+const rack = getBanner("blaster-rack");
+assert(performPull(broke, rack).ok === false, "a broke save cannot roll a paid banner");
+const daily = performPull(defaultSave(), banner, () => 0);
+assert(daily.ok && daily.free, "the standard banner gives one free roll a day");
 
 const rates = effectiveRates(banner, { luck: 1 });
 assert(rates.legendary > banner.rates.legendary, "luck raises the legendary rate");
-assert(freeRollsLeft(banner, defaultSave()) === 0, "daily free rolls stay off until the banner asks");
+assert(freeRollsLeft(banner, defaultSave()) === 1, "the standard banner has a daily free roll");
+assert(freeRollsLeft(rack, defaultSave()) === 0, "the blaster rack has no free roll");
+
+const charmed = defaultSave();
+charmed.currency = 80;
+assert(buyCharm(charmed).ok, "a charm can be bought");
+const withCharm = effectiveRates(banner, { charm: true });
+assert(withCharm.rare > banner.rates.rare, "a charm raises the rare rate");
+const metered = effectiveRates(banner, { meter: 1 });
+assert(metered.legendary > banner.rates.legendary, "a full luck meter raises legendary odds");
+
+const weekOne = new Date(Date.UTC(2026, 11, 8, 12));
+const weekTwo = new Date(Date.UTC(2026, 11, 16, 12));
+const spotlight = getBanner("limited-spotlight");
+const tableA = dropTable(spotlight, defaultSave(), weekOne);
+const tableB = dropTable(spotlight, defaultSave(), weekTwo);
+const novaRow = tableA.rows.find((row) => row.id === "nova");
+const otherLegendary = tableA.rows.find((row) => row.rarity === "legendary" && !row.featured);
+assert(novaRow.featured && novaRow.percent > otherLegendary.percent, "the featured legendary is more likely than the others");
+assert(tableB.rows.find((row) => row.id === "dumpling").featured, "the spotlight rotates to the next week");
+const odds = tableA.rows.reduce((sum, row) => sum + row.percent, 0);
+assert(Math.abs(odds - 100) < 0.2, `drop table sums to 100 (${odds.toFixed(2)})`);
+
+const weaponsOnly = dropTable(rack, defaultSave());
+assert(weaponsOnly.rows.every((row) => row.type === "weapon"), "the blaster rack lists weapons only");
+assert(weaponsOnly.rows.some((row) => row.rarity === "mythic"), "mythic is in the blaster rack");
+
+const ten = defaultSave();
+ten.currency = 1000;
+const batch = performRolls(ten, rack, 10, () => 0.2);
+assert(batch.ok && batch.pulls.length === 10, "a 10x returns ten pulls");
+assert(batch.pulls.every((pull) => pull.item.type === "weapon"), "a 10x on the rack stays weapons");
+assert(ten.currency === 200, "a 10x on the rack costs 800");
+assert(ten.history.length === 10, "rolls are written to history");
+
+const dupes = defaultSave();
+dupes.currency = 300;
+dupes.ownedWeapons = WEAPONS.filter((weapon) => weapon.rarity === "common").map((weapon) => weapon.id);
+dupes.ownedCharacters = CHARACTERS.filter((character) => character.rarity === "common").map((character) => character.id);
+const firstDupe = performPull(dupes, banner, () => 0, new Date("2026-06-02T12:00:00Z"));
+assert(firstDupe.duplicate && firstDupe.shardsGained === 1, "a duplicate common pays one shard");
+const secondDupe = performPull(dupes, banner, () => 0, new Date("2026-06-02T12:00:00Z"));
+assert(secondDupe.level === 2, "two common shards level the item");
+assert(itemLevel(dupes, firstDupe.item.type, firstDupe.item.id) === 2, "the level is stored on the save");
+
+const streakSave = defaultSave();
+streakSave.currency = 0;
+streakSave.freeRolls["party-crate"] = { day: "2026-06-01", used: 1, streak: 6 };
+const streakRoll = performPull(streakSave, banner, () => 0, new Date("2026-06-02T12:00:00Z"));
+assert(streakRoll.ok && streakRoll.free && streakRoll.item.rarity !== "common", "a 7-day streak free roll is rare or better");
+assert(streakSave.freeRolls["party-crate"].streak === 7, "the streak advances when yesterday was claimed");
+
+const luckSave = defaultSave();
+grantMatchLuck(luckSave, { place: 1, kills: 3 });
+assert(luckSave.luckMeter > 16, "a win fills the luck meter");
+assert(levelScale(5) === 1.2, "level 5 is a 20% stat bump");
+
+const leveled = createMatch({
+  countdown: 0,
+  roster: [{ id: "hero", name: "Hero", isLocal: true, characterId: "pip", weaponId: "pop-pistol", characterLevel: 5, weaponLevel: 5 }],
+});
+assert(leveled.getLocal().maxHealth === 120, "character level raises health");
+assert(leveled.getLocal().damageScale === 1.2, "weapon level raises damage");
+
+const kept = normalizeSave({
+  pity: { "party-crate": { sinceLegendary: 4, sinceEpic: 2, sinceMythic: 1, total: 9 } },
+  luckMeter: 40,
+  history: [{ name: "Pip", rarity: "common", duplicate: false, shards: 0, level: 1 }],
+});
+assert(kept.pity["party-crate"].sinceLegendary === 4, "pity survives a reload");
+assert(kept.luckMeter === 40, "the luck meter survives a reload");
+assert(kept.history.length === 1 && kept.history[0].name === "Pip", "roll history survives a reload");
 
 const normalized = normalizeSave({ currency: 40, settings: { nickname: "  Pip!!  " }, ownedWeapons: ["nope", "pop-pistol"] });
 assert(normalized.currency === 40, "currency survives a normalize");
@@ -222,7 +317,7 @@ net.dispose();
 
 const rarities = new Set(WEAPONS.map((weapon) => weapon.rarity));
 assert(WEAPONS.length >= 12, `catalog has 12 or more blasters (${WEAPONS.length})`);
-assert(["common", "rare", "epic", "legendary"].every((rarity) => rarities.has(rarity)), "blasters cover every rarity");
+assert(["common", "rare", "epic", "legendary", "mythic"].every((rarity) => rarities.has(rarity)), "blasters cover every rarity");
 assert(WEAPONS.some((weapon) => (weapon.pellets || 1) > 1 && weapon.kind === "hitscan"), "a shotgun is in the catalog");
 assert(WEAPONS.some((weapon) => weapon.fireMode === "burst"), "a burst rifle is in the catalog");
 assert(WEAPONS.some((weapon) => weapon.fireMode === "charge"), "a charge cannon is in the catalog");

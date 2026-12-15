@@ -14,6 +14,7 @@ import { createRenderer } from "./renderer.js";
 import { matchRewards } from "./rewards.js";
 import { snapshotPlayer } from "./state.js";
 import { loadSave, resetSave, writeSave } from "./storage.js";
+import { grantMatchLuck, itemLevel } from "./gacha.js";
 import { createUI } from "./ui.js";
 
 const canvas = document.getElementById("game-canvas");
@@ -137,6 +138,15 @@ ui.show("lobby");
 requestAnimationFrame(frame);
 
 function frame(now) {
+  try {
+    stepFrame(now);
+  } catch (error) {
+    if (window.popshotReport) window.popshotReport(error);
+  }
+  requestAnimationFrame(frame);
+}
+
+function stepFrame(now) {
   const dt = Math.min(0.05, (now - lastTime) / 1000 || 0);
   lastTime = now;
 
@@ -178,7 +188,6 @@ function frame(now) {
   }
 
   renderer.render();
-  requestAnimationFrame(frame);
 }
 
 function smoothLook(x, y, dt) {
@@ -323,6 +332,7 @@ function finishMatch() {
   save.stats.matches += 1;
   save.stats.kills += reward.kills;
   if (reward.place === 1) save.stats.wins += 1;
+  grantMatchLuck(save, reward);
   writeSave(save);
   ui.setCurrency(save.currency);
   ui.showResults(reward);
@@ -351,6 +361,9 @@ function buildBotRoster(setup) {
     characterId: setup.characterId,
     weaponId: setup.weaponId,
     weaponId2: setup.weaponId2,
+    characterLevel: itemLevel(save, "character", setup.characterId),
+    weaponLevel: itemLevel(save, "weapon", setup.weaponId),
+    weaponLevel2: itemLevel(save, "weapon", setup.weaponId2),
   }];
   for (let i = 0; i < setup.bots; i += 1) {
     const primary = WEAPONS[(i + 1) % WEAPONS.length];
@@ -382,6 +395,9 @@ function rosterFromRoom(room) {
       ? save.settings.weaponId
       : WEAPONS[index % WEAPONS.length].id,
     weaponId2: player.isLocal ? save.settings.weaponId2 : WEAPONS[(index + 3) % WEAPONS.length].id,
+    characterLevel: player.isLocal ? itemLevel(save, "character", save.settings.characterId) : 1,
+    weaponLevel: player.isLocal ? itemLevel(save, "weapon", save.settings.weaponId) : 1,
+    weaponLevel2: player.isLocal ? itemLevel(save, "weapon", save.settings.weaponId2) : 1,
   }));
   let n = 0;
   while (roster.length < room.maxPlayers && n < 12) {
@@ -401,9 +417,3 @@ function rosterFromRoom(room) {
   return roster;
 }
 
-window.addEventListener("error", (event) => {
-  const box = document.getElementById("boot-error");
-  if (!box) return;
-  box.hidden = false;
-  box.textContent = event.message || "Something broke while starting the arena.";
-});
