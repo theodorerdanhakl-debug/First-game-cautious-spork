@@ -14,8 +14,12 @@ import {
   wishDirection,
 } from "./math.js";
 
-export function createBrain(rng) {
+const STYLES = ["aggressive", "sneaky", "dasher"];
+
+export function createBrain(rng, personality) {
+  const style = STYLES.includes(personality) ? personality : STYLES[Math.floor(rng() * STYLES.length)];
   return {
+    style,
     strafe: rng() < 0.5 ? -1 : 1,
     strafeTimer: 0.35 + rng() * 0.8,
     retarget: 0,
@@ -28,6 +32,8 @@ export function createBrain(rng) {
     think: rng() * 0.3,
     los: false,
     dodgeCd: 0.4,
+    coverSpot: null,
+    coverUntil: 0,
   };
 }
 
@@ -84,7 +90,11 @@ function projectileThreat(player, state) {
 }
 
 function pickTarget(brain, player, state, arena, dt) {
-  const living = state.players.filter((other) => other.alive && other.id !== player.id);
+  const living = state.players.filter((other) => (
+    other.alive
+    && other.id !== player.id
+    && (!state.teams || other.team !== player.team)
+  ));
   if (!living.length) {
     brain.targetId = null;
     return null;
@@ -109,11 +119,92 @@ function steer(command, player, arena) {
   const wish = wishDirection(player.yaw, command.moveX, command.moveZ);
   const length = Math.hypot(wish.x, wish.z);
   if (length < 0.08) return command;
-  if (pathBlocked(player.x, player.z, wish.x / length, wish.z / length, 1.7, arena)) {
+  const dirX = wish.x / length;
+  const dirZ = wish.z / length;
+  if (pathBlocked(player.x, player.z, dirX, dirZ, 1.7, arena) || hazardAhead(player.x, player.z, dirX, dirZ, arena)) {
     command.moveZ *= 0.15;
     command.moveX = command.moveX === 0 ? 1 : Math.sign(command.moveX) * 1;
   }
   return command;
+}
+
+function hazardAhead(x, z, dirX, dirZ, arena) {
+  for (const hazard of arena.hazards || []) {
+    const px = hazard.x - x;
+    const pz = hazard.z - z;
+    const along = px * dirX + pz * dirZ;
+    if (along < 0 || along > 3.4) continue;
+    const side = Math.hypot(px - dirX * along, pz - dirZ * along);
+    if (side < (hazard.radius || 1.5) + 0.35) return true;
+  }
+  return false;
+}
+
+function coverPoints(arena) {
+  const points = [];
+  for (const obstacle of arena.obstacles || []) {
+    if (obstacle.type === "cylinder") {
+      const reach = obstacle.radius + 1.35;
+      for (let i = 0; i < 6; i += 1) {
+        const angle = (i / 6) * Math.PI * 2;
+        points.push({ x: obstacle.x + Math.cos(angle) * reach, z: obstacle.z + Math.sin(angle) * reach });
+      }
+    } else {
+      const hx = obstacle.w / 2 + 1.25;
+      const hz = obstacle.d / 2 + 1.25;
+      points.push(
+        { x: obstacle.x + hx, z: obstacle.z },
+        { x: obstacle.x - hx, z: obstacle.z },
+        { x: obstacle.x, z: obstacle.z + hz },
+        { x: obstacle.x, z: obstacle.z - hz },
+      );
+    }
+  }
+  return points.filter((point) => Math.hypot(point.x, point.z) < arena.radius - 1.6);
+}
+
+function pickCover(player, target, arena, wantLos) {
+  let best = null;
+  let bestScore = Infinity;
+  for (const point of coverPoints(arena)) {
+    const sees = hasLos({ x: point.x, z: point.z }, target, arena.obstacles);
+    if (sees !== wantLos) continue;
+    const score = Math.hypot(point.x - player.x, point.z - player.z);
+    if (score < bestScore) {
+      bestScore = score;
+      best = point;
+    }
+  }
+  return best;
+}
+
+function nearestPickup(player, state, maxDist) {
+  let best = null;
+  let bestD = maxDist * maxDist;
+  for (const pickup of state.pickups || []) {
+    if ((pickup.readyAt || 0) > state.elapsed) continue;
+    const d = dist2(player, pickup);
+    if (d < bestD) {
+      best = pickup;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
+function hazardEscape(player, arena) {
+  for (const hazard of arena.hazards || []) {
+    const hx = player.x - hazard.x;
+    const hz = player.z - hazard.z;
+    if (Math.hypot(hx, hz) < (hazard.radius || 1.5) + 0.15) return { x: hx, z: hz };
+  }
+  return null;
+}
+
+function facePoint(command, x, z) {
+  command.yaw = Math.atan2(-x, -z);
+  command.pitch = 0;
+  command.moveZ = 1;
 }
 
 /**
@@ -180,31 +271,60 @@ export function thinkBot(brain, player, state, arena, dt, difficulty, rng) {
     brain.think = difficulty.reaction * (0.65 + rng() * 0.7);
   }
 
-  command.yaw = brain.aimYaw;
-  command.pitch = brain.aimPitch;
+  const style = brain.style;
+  const hurt = player.health / (player.maxHealth || 1);
+  const prefer = preferredRange(weapon) * (style === "aggressive" ? 0.7 : style === "sneaky" ? 1.25 : 1);
+  const escape = hazardEscape(player, arena);
+  const pickup = nearestPickup(player, state, style === "aggressive" ? 9 : 12);
+  const seekPickup = pickup && hurt < (style === "aggressive" ? 0.45 : 0.7) && dist > (style === "aggressive" ? 7 : 5);
+  let destination = null;
+  if (escape) {
+    facePoint(command, escape.x, escape.z);
+    command.moveX = 0;
+  } else if (seekPickup) {
+    destination = pickup;
+  } else if (style === "sneaky" && (!brain.los || hurt < 0.5)) {
+    brain.coverUntil -= dt;
+    if (!brain.coverSpot || brain.coverUntil <= 0) {
+      brain.coverSpot = pickCover(player, target, arena, hurt >= 0.5 && !brain.los);
+      brain.coverUntil = 0.75;
+    }
+    destination = brain.coverSpot;
+  } else if (hurt < 0.3 && style !== "aggressive") {
+    brain.coverSpot = pickCover(player, target, arena, false) || brain.coverSpot;
+    destination = brain.coverSpot;
+  }
 
-  const prefer = preferredRange(weapon);
-  if (player.health < player.maxHealth * 0.28) {
-    command.moveZ = -1;
-    command.moveX = brain.strafe;
-  } else if (dist > prefer + 2.4) {
-    command.moveZ = 1;
-    command.moveX = brain.strafe * 0.85 * difficulty.strafe;
-  } else if (dist < prefer - 2) {
-    command.moveZ = -0.85;
-    command.moveX = brain.strafe * difficulty.strafe;
+  if (escape) {
+    /* already facing the way out */
+  } else if (destination) {
+    facePoint(command, destination.x - player.x, destination.z - player.z);
+    command.moveX = brain.strafe * (style === "dasher" ? 0.85 : 0.3) * difficulty.strafe;
   } else {
-    command.moveX = brain.strafe * difficulty.strafe;
-    command.moveZ = 0.05;
+    command.yaw = brain.aimYaw;
+    command.pitch = brain.aimPitch;
+    if (hurt < 0.28 && style !== "aggressive") {
+      command.moveZ = -1;
+      command.moveX = brain.strafe;
+    } else if (dist > prefer + 2.4) {
+      command.moveZ = 1;
+      command.moveX = brain.strafe * 0.85 * difficulty.strafe;
+    } else if (dist < prefer - 2) {
+      command.moveZ = style === "aggressive" ? 0.35 : -0.85;
+      command.moveX = brain.strafe * difficulty.strafe;
+    } else {
+      command.moveX = brain.strafe * difficulty.strafe * (style === "dasher" ? 1.25 : 1);
+      command.moveZ = style === "aggressive" ? 0.35 : 0.05;
+    }
   }
 
   const aimError = Math.hypot(angleDelta(player.yaw, trueYaw), player.pitch - aimPitch);
   const shotgun = (weapon.pellets || 1) > 1;
-  const tolerance = shotgun ? 0.34 : 0.16 + difficulty.aim;
+  const tolerance = shotgun ? 0.34 : 0.16 + difficulty.aim * (style === "sneaky" ? 0.7 : 1);
   let allowRange = dist < (weapon.range || 40);
   if (shotgun && dist > 13.5) allowRange = false;
   if (weapon.id === "party-popper" && dist < 6.2) allowRange = false;
-  const linedUp = brain.los && aimError < tolerance && allowRange;
+  const linedUp = !seekPickup && !escape && brain.los && aimError < tolerance && allowRange;
 
   const otherIndex = player.slot === 0 ? 1 : 0;
   const holster = player.slots && player.slots[otherIndex];
@@ -232,11 +352,22 @@ export function thinkBot(brain, player, state, arena, dt, difficulty, rng) {
   const canDash = (player.dashChargesMax || 1) > 1
     ? player.dashCharges > 0 && (player.dashLock || 0) <= 0
     : player.dashCd <= 0;
-  if (canDash && brain.dodgeCd <= 0 && (recentlyHit || threat) && rng() < difficulty.dodge) {
+  const dashiness = style === "dasher" ? 1.5 : style === "sneaky" ? 0.55 : 0.9;
+  const wantDash = escape
+    || threat
+    || recentlyHit
+    || (style === "dasher" && rng() < 0.45)
+    || (style === "aggressive" && brain.los && dist > 7 && dist < 16);
+  if (canDash && brain.dodgeCd <= 0 && wantDash && rng() < difficulty.dodge * dashiness) {
     command.dashEdge = true;
-    command.moveX = brain.strafe || 1;
-    command.moveZ = threat ? -0.25 : 0.15;
-    brain.dodgeCd = 0.85;
+    if (escape || (style === "aggressive" && !threat)) {
+      command.moveZ = 1;
+      command.moveX = 0;
+    } else {
+      command.moveX = brain.strafe || 1;
+      command.moveZ = threat || escape ? -0.2 : 0.15;
+    }
+    brain.dodgeCd = style === "dasher" ? 0.55 : 0.85;
   }
 
   return steer(command, player, arena);

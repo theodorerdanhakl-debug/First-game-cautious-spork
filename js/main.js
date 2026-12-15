@@ -5,7 +5,7 @@
 import { CHARACTERS } from "../data/characters.js";
 import { WEAPONS } from "../data/weapons.js";
 import { getArena } from "../data/arenas.js";
-import { BOT_NAMES } from "../data/match.js";
+import { BOT_NAMES, PERSONALITIES } from "../data/match.js";
 import { createAudio } from "./audio.js";
 import { createMatch } from "./game.js";
 import { createInput } from "./input.js";
@@ -31,8 +31,7 @@ const network = new MockNetwork({
 const input = createInput(canvas);
 const renderer = createRenderer(canvas);
 renderer.setQuality(save.settings.quality);
-const arena = getArena("candy-yard");
-renderer.loadArena(arena);
+renderer.loadArena(getArena(save.settings.arenaId));
 
 let match = null;
 let paused = false;
@@ -60,6 +59,9 @@ const ui = createUI({
   onPlayBots(setup) {
     startMatch(buildBotRoster(setup), setup.difficulty, false);
   },
+  onArena(id) {
+    if (!match) renderer.loadArena(getArena(id));
+  },
   onHostStart() {
     const result = network.startMatch();
     if (!result.ok) ui.toast(result.message);
@@ -75,6 +77,8 @@ const ui = createUI({
   },
   onRematch() {
     if (!lastConfig) return;
+    save.settings.arenaId = lastConfig.arenaId || save.settings.arenaId;
+    save.settings.mode = lastConfig.mode || save.settings.mode;
     startMatch(lastConfig.roster, lastConfig.difficulty, lastConfig.networked);
   },
   onAim() {
@@ -210,6 +214,7 @@ function present(state) {
       id: player.id,
       name: player.name,
       isLocal: player.isLocal,
+      team: state.teams ? player.team : -1,
       alive: player.alive && state.phase === "playing",
       health: player.health,
       maxHealth: player.maxHealth,
@@ -281,19 +286,24 @@ function startMatch(roster, difficulty, isNet) {
   paused = false;
   networked = isNet;
   netSend = 0;
+  const yard = getArena(save.settings.arenaId);
   lastConfig = {
     roster: roster.map((entry) => ({ ...entry })),
     difficulty,
     networked: isNet,
+    arenaId: yard.id,
+    mode: save.settings.mode,
   };
   pendingLookX = 0;
   pendingLookY = 0;
   renderer.clearActors();
+  renderer.loadArena(yard);
   match = createMatch({
     roster,
     difficulty,
-    arena,
-    arenaId: arena.id,
+    arena: yard,
+    arenaId: yard.id,
+    mode: save.settings.mode,
   });
   input.setEnabled(true);
   ui.hideResults();
@@ -376,6 +386,7 @@ function buildBotRoster(setup) {
       characterId: CHARACTERS[(i + 1) % CHARACTERS.length].id,
       weaponId: primary.id,
       weaponId2: second.id === primary.id ? undefined : second.id,
+      personality: PERSONALITIES[i % PERSONALITIES.length].id,
     });
   }
   return roster;
@@ -411,6 +422,7 @@ function rosterFromRoom(room) {
       isBot: true,
       characterId: CHARACTERS[n % CHARACTERS.length].id,
       weaponId: WEAPONS[(n + 2) % WEAPONS.length].id,
+      personality: PERSONALITIES[n % PERSONALITIES.length].id,
     });
     n += 1;
   }

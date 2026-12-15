@@ -7,8 +7,9 @@ import { getCharacter } from "../data/characters.js";
 import { getArena } from "../data/arenas.js";
 import { getWeapon } from "../data/weapons.js";
 import { levelScale } from "./gacha.js";
-import { MATCH, PLAYER, getDifficulty } from "../data/match.js";
+import { MATCH, PLAYER, getDifficulty, getMode, PERSONALITIES } from "../data/match.js";
 import { applyBotAim, createBrain, thinkBot } from "./bots.js";
+import { rankPlayers } from "./rewards.js";
 import {
   aimVector,
   cameraPose,
@@ -77,22 +78,43 @@ function yawTowardOrigin(x, z) {
   return Math.atan2(x, z);
 }
 
+function assignTeam(entry, teams, botTeam) {
+  if (!teams) return -1;
+  if (entry.team === 0 || entry.team === 1) return entry.team;
+  if (entry.isLocal) return 0;
+  const team = botTeam.value;
+  botTeam.value = team === 1 ? 0 : 1;
+  return team;
+}
+
 /**
- * @param {{ arena?: object, arenaId?: string, roster: Array<object>, duration?: number, killLimit?: number, countdown?: number, difficulty?: string, rng?: () => number }} options
+ * @param {{ arena?: object, arenaId?: string, roster: Array<object>, duration?: number, killLimit?: number, countdown?: number, difficulty?: string, mode?: string, rng?: () => number }} options
  */
 export function createMatch(options) {
   const arena = options.arena || getArena(options.arenaId);
   const rng = options.rng || Math.random;
   const difficulty = getDifficulty(options.difficulty || "normal");
+  const mode = getMode(options.mode);
   const countdown = options.countdown === undefined ? MATCH.countdown : options.countdown;
 
   const state = {
     phase: countdown <= 0 ? "playing" : "countdown",
     countdown: countdown <= 0 ? 0 : countdown,
     countStarted: countdown <= 0,
-    timeLeft: options.duration ?? MATCH.duration,
-    killLimit: options.killLimit ?? MATCH.killLimit,
+    timeLeft: options.duration ?? mode.duration,
+    killLimit: options.killLimit ?? mode.killLimit,
+    mode: mode.id,
+    teams: !!mode.teams,
     arenaId: arena.id,
+    pickups: (arena.pickups || []).map((pickup, index) => ({
+      id: pickup.id || `pickup-${index}`,
+      x: pickup.x,
+      z: pickup.z,
+      radius: pickup.radius || 1.15,
+      heal: pickup.heal || 40,
+      cooldown: pickup.cooldown || 14,
+      readyAt: 0,
+    })),
     players: [],
     projectiles: [],
     events: [],
@@ -104,6 +126,7 @@ export function createMatch(options) {
 
   const brains = new Map();
   const takenSpawns = [];
+  const botTeam = { value: 1 };
 
   options.roster.forEach((entry, index) => {
     const character = getCharacter(entry.characterId);
@@ -162,9 +185,14 @@ export function createMatch(options) {
         makeSlot(weapon, entry.weaponLevel),
         secondary && secondary.id !== weapon.id ? makeSlot(secondary, entry.weaponLevel2) : null,
       ],
+      team: assignTeam(entry, mode.teams, botTeam),
+      personality: entry.personality || (entry.isBot ? PERSONALITIES[index % PERSONALITIES.length].id : null),
       kills: 0,
       streak: 0,
+      bestStreak: 0,
       deaths: 0,
+      hazardBank: 0,
+      padLock: 0,
       damage: 0,
       lastHurt: -10,
       lastAttackerId: null,
@@ -175,7 +203,7 @@ export function createMatch(options) {
     applySlot(player, player.slots[0]);
     if (countdown <= 0) player.invuln = 0;
     state.players.push(player);
-    if (player.isBot) brains.set(player.id, createBrain(rng));
+    if (player.isBot) brains.set(player.id, createBrain(rng, player.personality));
   });
 
   function makeSlot(weapon, level) {
@@ -251,13 +279,18 @@ export function createMatch(options) {
   function endMatch() {
     if (state.phase === "ended") return;
     state.phase = "ended";
-    const ranked = [...state.players].sort((a, b) => b.kills - a.kills || b.damage - a.damage);
+    const ranked = rankPlayers(state.players, state);
     state.winnerId = ranked.length ? ranked[0].id : null;
     state.events.push({ type: "end", winnerId: state.winnerId });
   }
 
+  function teamKills(team) {
+    return state.players.reduce((sum, player) => sum + (player.team === team ? player.kills : 0), 0);
+  }
+
   function hurt(target, amount, attacker, meta) {
     if (!target || !target.alive || target.invuln > 0) return 0;
+    if (state.teams && attacker && attacker.id !== target.id && attacker.team === target.team) return 0;
     const resist = meta.thorns ? 0 : (getCharacter(target.characterId).perk?.resist || 0);
     const scaled = amount * (1 - resist);
     if (scaled < 0.5) return 0;
@@ -310,9 +343,11 @@ export function createMatch(options) {
     if (attacker && attacker.id !== victim.id) {
       attacker.kills += 1;
       attacker.streak = (attacker.streak || 0) + 1;
+      attacker.bestStreak = Math.max(attacker.bestStreak || 0, attacker.streak);
       streak = attacker.streak;
       if (attacker.isLocal) state.hitstop = MATCH.hitstop;
-      if (attacker.kills >= state.killLimit && state.phase === "playing") endMatch();
+      const reached = state.teams ? teamKills(attacker.team) >= state.killLimit : attacker.kills >= state.killLimit;
+      if (reached && state.phase === "playing") endMatch();
     }
     state.events.push({
       type: "kill",
@@ -1078,6 +1113,58 @@ export function createMatch(options) {
     return command;
   }
 
+  function touchWorld(player, dt) {
+    if (!player.alive) return;
+    player.padLock = Math.max(0, (player.padLock || 0) - dt);
+    if (player.grounded && player.y <= 0.08 && player.padLock <= 0) {
+      for (const pad of arena.pads || []) {
+        if (Math.hypot(player.x - pad.x, player.z - pad.z) > (pad.radius || 1.35)) continue;
+        player.vy = pad.power || 11;
+        player.grounded = false;
+        player.padLock = 0.5;
+        const push = pad.push || Math.hypot(pad.pushX || 0, pad.pushZ || 0);
+        if (push > 0) {
+          const len = Math.hypot(pad.pushX || 0, pad.pushZ || 0) || 1;
+          player.vx += ((pad.pushX || 0) / len) * push;
+          player.vz += ((pad.pushZ || 0) / len) * push;
+        }
+        state.events.push({ type: "bounce", playerId: player.id, x: player.x, y: 0.4, z: player.z, local: player.isLocal });
+        break;
+      }
+    }
+    let inHazard = false;
+    for (const hazard of arena.hazards || []) {
+      if (player.y > 1.35) continue;
+      if (Math.hypot(player.x - hazard.x, player.z - hazard.z) > (hazard.radius || 1.6)) continue;
+      inHazard = true;
+      player.hazardBank = (player.hazardBank || 0) + (hazard.dps || 12) * dt;
+      if (player.hazardBank >= 1) {
+        const ticks = Math.floor(player.hazardBank);
+        player.hazardBank -= ticks;
+        hurt(player, ticks, null, { head: false, color: hazard.color || "#FF9A4A", hazard: true });
+      }
+    }
+    if (!inHazard) player.hazardBank = Math.max(0, (player.hazardBank || 0) - dt * 4);
+    if (!player.alive || player.y > 1.2) return;
+    for (const pickup of state.pickups) {
+      if ((pickup.readyAt || 0) > state.elapsed) continue;
+      if (Math.hypot(player.x - pickup.x, player.z - pickup.z) > (pickup.radius || 1.15)) continue;
+      const before = player.health;
+      player.health = Math.min(player.maxHealth, player.health + (pickup.heal || 40));
+      pickup.readyAt = state.elapsed + (pickup.cooldown || 14);
+      state.events.push({
+        type: "pickup",
+        playerId: player.id,
+        x: pickup.x,
+        y: 0.8,
+        z: pickup.z,
+        heal: player.health - before,
+        local: player.isLocal,
+      });
+      break;
+    }
+  }
+
   function separatePlayers() {
     for (let i = 0; i < state.players.length; i += 1) {
       const a = state.players[i];
@@ -1154,6 +1241,7 @@ export function createMatch(options) {
       if (command) commands.set(player.id, command);
     }
     separatePlayers();
+    for (const player of state.players) touchWorld(player, step);
     for (const player of state.players) {
       const command = commands.get(player.id);
       if (!command || !player.alive || state.phase !== "playing") continue;

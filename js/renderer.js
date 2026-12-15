@@ -38,6 +38,7 @@ export function createRenderer(canvas) {
 
   let arena = null;
   const fighters = new Map();
+  const pickupMeshes = new Map();
   const shots = new Map();
   const particles = [];
   const ghosts = [];
@@ -93,10 +94,14 @@ export function createRenderer(canvas) {
     clearGroup(arenaGroup);
     fighters.clear();
     shots.clear();
+    for (const mesh of pickupMeshes.values()) actorGroup.remove(mesh);
+    pickupMeshes.clear();
     clearGroup(actorGroup);
     clearGroup(fxGroup);
     renderer.setClearColor(next.sky || 0x9ad8ff, 1);
     scene.fog.color.set(next.sky || 0x9ad8ff);
+    scene.fog.near = next.radius > 22 ? next.radius * 0.95 : 30;
+    scene.fog.far = next.radius > 22 ? next.radius * 3.3 : 78;
 
     const floor = new THREE.Mesh(
       new THREE.CircleGeometry(next.radius, 64),
@@ -121,6 +126,8 @@ export function createRenderer(canvas) {
     for (const obstacle of next.obstacles) {
       arenaGroup.add(buildObstacle(obstacle));
     }
+    for (const pad of next.pads || []) arenaGroup.add(buildPad(pad));
+    for (const hazard of next.hazards || []) arenaGroup.add(buildHazard(hazard));
 
     const decor = [
       { x: next.radius + 3.2, z: 4, color: "#FF5D8F", candy: "#FFE14A" },
@@ -140,6 +147,67 @@ export function createRenderer(canvas) {
       arenaGroup.add(cloud);
     }
     resize();
+  }
+
+  function buildPad(pad) {
+    const group = new THREE.Group();
+    const disc = outlined(new THREE.CylinderGeometry(pad.radius || 1.35, (pad.radius || 1.35) * 1.02, 0.18, 20), toon("#FFE14A"), 1.08);
+    disc.position.y = 0.1;
+    const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.7, 10), toon("#FF5D8F"));
+    arrow.position.y = 0.62;
+    group.add(disc, arrow);
+    group.position.set(pad.x, 0, pad.z);
+    return group;
+  }
+
+  function buildHazard(hazard) {
+    const radius = hazard.radius || 1.6;
+    const puddle = new THREE.Mesh(
+      new THREE.CircleGeometry(radius, 24),
+      new THREE.MeshToonMaterial({ color: hazard.color || "#FF9A4A", gradientMap: gradient }),
+    );
+    puddle.rotation.x = -Math.PI / 2;
+    puddle.position.set(hazard.x, 0.04, hazard.z);
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(radius * 0.72, radius * 0.86, 24),
+      toon("#fffaf0"),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(hazard.x, 0.05, hazard.z);
+    const group = new THREE.Group();
+    group.add(puddle, ring);
+    return group;
+  }
+
+  function buildPickupMesh() {
+    const group = new THREE.Group();
+    group.add(outlined(new THREE.SphereGeometry(0.34, 14, 12), toon("#3DDC97"), 1.12));
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.12, 0.12), toon("#fffaf0"));
+    band.position.y = 0.34;
+    group.add(band);
+    return group;
+  }
+
+  function syncPickups(state, dt) {
+    const live = new Set();
+    for (const pickup of state.pickups || []) {
+      live.add(pickup.id);
+      let mesh = pickupMeshes.get(pickup.id);
+      if (!mesh) {
+        mesh = buildPickupMesh();
+        pickupMeshes.set(pickup.id, mesh);
+        actorGroup.add(mesh);
+      }
+      const ready = (pickup.readyAt || 0) <= (state.elapsed || 0);
+      mesh.visible = ready;
+      mesh.position.set(pickup.x, 0.55 + Math.sin(time * 3 + pickup.x) * 0.08, pickup.z);
+      mesh.rotation.y += dt * 1.6;
+    }
+    for (const [id, mesh] of pickupMeshes) {
+      if (live.has(id)) continue;
+      actorGroup.remove(mesh);
+      pickupMeshes.delete(id);
+    }
   }
 
   function buildObstacle(obstacle) {
@@ -400,6 +468,7 @@ export function createRenderer(canvas) {
     time += dt;
     shakeScale = settings.shake === undefined ? 1 : settings.shake;
     const seen = new Set();
+    syncPickups(state, dt);
     for (const player of state.players) {
       seen.add(player.id);
       const view = ensureFighter(player);
